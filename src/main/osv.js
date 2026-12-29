@@ -1,11 +1,12 @@
 'use strict';
 // Known vulnerabilities for pinned dependencies, from OSV.dev (https://osv.dev): a free,
-// key-less database that merges GitHub advisories, PyPI, Go, RustSec, RubyGems and others.
+// key-less database that merges GitHub advisories, PyPI, Go, RustSec, RubyGems and others. PHP and
+// Node.js themselves are looked up under its "Bitnami" ecosystem.
 // Only ecosystem + package name + version are sent; nothing about the server or the repos.
 
 const API = 'https://api.osv.dev/v1';
 const BATCH = 1000; // OSV's limit per querybatch call
-const DETAIL_CONCURRENCY = 8;
+const DETAIL_CONCURRENCY = 24;
 const SEVERITY_ORDER = ['critical', 'high', 'moderate', 'low', 'unknown'];
 
 // ---- CVSS v3.x base score (for advisories that carry only a vector, e.g. Go and RustSec) ----
@@ -41,7 +42,9 @@ const scoreToSeverity = (s) => (s == null ? 'unknown' : s >= 9 ? 'critical' : s 
 /** { severity: 'critical'|'high'|'moderate'|'low'|'unknown', score } for an OSV record. */
 function severityOf(v) {
   let score = null;
-  for (const s of v.severity || []) {
+  // Some databases (Bitnami's, used for PHP and Node.js) put the vector on the affected package instead.
+  const vectors = (v.severity || []).length ? v.severity : (v.affected || []).flatMap((a) => a.severity || []);
+  for (const s of vectors) {
     const sc = /^CVSS_V3/.test(s.type) ? cvss3Score(s.score) : null;
     if (sc != null && (score == null || sc > score)) score = sc;
   }

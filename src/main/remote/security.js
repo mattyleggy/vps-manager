@@ -1,12 +1,13 @@
 'use strict';
 // Security screens: the git checkouts on the server with the dependencies their lockfiles pin
-// (checked against OSV.dev by src/main/osv.js), and the apt or dnf updates the server is waiting on.
+// (checked against OSV.dev by src/main/osv.js) and the PHP, Node.js and framework versions they use
+// (checked by src/main/releases.js), and the apt or dnf updates the server is waiting on.
 // Both scans are read-only.
 
 // Finds git checkouts under the usual app folders (plus every deploy project's folder), and
 // reads the lockfiles in each one. Lockfiles are parsed here so only name/version pairs travel.
 const REPOS_SCRIPT = String.raw`
-import base64, json, os, re, subprocess
+import base64, glob, json, os, re, subprocess
 
 ONLY = ''  # set to one checkout's path to scan just that repository
 
@@ -20,7 +21,7 @@ LOCKS = {
     'composer.lock': 'Packagist', 'Pipfile.lock': 'PyPI', 'poetry.lock': 'PyPI', 'uv.lock': 'PyPI',
     'Cargo.lock': 'crates.io', 'Gemfile.lock': 'RubyGems', 'go.mod': 'Go',
 }
-MAX_PACKAGES = 20000
+MAX_PACKAGES = 100000
 
 projects = {}
 try:
@@ -239,8 +240,163 @@ def lockfiles(repo):
             out.append(entry)
     return out
 
+# ---- what each repository runs on: PHP and Node.js versions, and the frameworks it asks for
+FRAMEWORKS = {'package.json': ['next', 'nuxt', 'react', 'vue'], 'composer.json': ['laravel/framework', 'symfony/framework-bundle']}
+VER = r'\d+(?:\.\d+){0,2}'
+
+def slurp(p, cap=2 * 1024 * 1024):
+    try:
+        with open(p, encoding='utf-8', errors='replace') as f:
+            return f.read(cap)
+    except Exception:
+        return ''
+
+def run(args, timeout=30):
+    try:
+        r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout)
+        return r.stdout
+    except Exception:
+        return ''
+
+def runtime(product, text, kind, source, distro=False):
+    # A plain version ("20", "v20.11.1", "20.x") is kept as one; anything else is a constraint.
+    text = str(text).strip()
+    m = re.match(r'^[v=]*(' + VER + r')(?:\.[xX*])*$', text)
+    return {'product': product, 'version': m.group(1) if m else None, 'constraint': None if m else text[:80], 'kind': kind if m else 'requires', 'source': source, 'distro': distro}
+
+def image_runtime(ref, source):
+    # "node:20-alpine", "php:8.3-fpm", "dunglas/frankenphp:1-php8.3" -> a runtime; other images -> None
+    ref = ref.split('@')[0]
+    base, _, tag = ref.split('/')[-1].partition(':')
+    if base == 'node':
+        m = re.match(r'v?(' + VER + r')(?![\d.])', tag)
+        return runtime('node', m.group(1) if m else base + ':' + (tag or 'latest'), 'pinned', source)
+    if base == 'frankenphp' or re.match(r'^php(-(fpm|cli|apache|nginx|fpm-nginx|fpm-apache))?$', base):
+        m = re.search(r'php(' + VER + r')', tag) or (base != 'frankenphp' and re.match(r'(' + VER + r')(?![\d.])', tag))
+        return runtime('php', m.group(1) if m else base + ':' + (tag or 'latest'), 'pinned', source)
+    return None
+
+def parse_images(text):
+    # The images a Dockerfile builds from, with ARG defaults filled in.
+    args = dict(re.findall(r'^\s*ARG\s+(\w+)=["\']?([^\s"\']+)', text, re.M | re.I))
+    out = []
+    for ref in re.findall(r'^\s*FROM\s+(?:--\S+\s+)*(\S+)', text, re.M | re.I):
+        out.append(re.sub(r'\$(?:\{(\w+)(?::?-([^}]*))?\}|(\w+))', lambda m: args.get(m.group(1) or m.group(3)) or m.group(2) or '', ref))
+    return out
+
+def declared(repo):
+    # What the repository's own files say: images, version files, and the ranges its manifests allow.
+    runtimes, frameworks = [], {}
+    base = repo.rstrip('/').count('/')
+    for d, dirs, files in os.walk(repo, followlinks=False):
+        if d.count('/') - base >= LOCK_DEPTH:
+            dirs[:] = []
+        dirs[:] = sorted(x for x in dirs if x not in SKIP and not x.startswith('.'))
+        for f in sorted(files):
+            p = os.path.join(d, f)
+            rel = os.path.relpath(p, repo)
+            if re.match(r'^(Dockerfile|Containerfile)(\..+)?$|^.+\.Dockerfile$', f, re.I):
+                runtimes += [image_runtime(x, rel) for x in parse_images(slurp(p))]
+            elif re.match(r'^(docker-)?compose([.-].+)?\.ya?ml$', f):
+                runtimes += [image_runtime(x, rel) for x in re.findall(r'^\s*image:\s*["\']?([^\s"\'#]+)', slurp(p), re.M)]
+            elif f in ('.nvmrc', '.node-version'):
+                text = slurp(p).strip()
+                if text:
+                    runtimes.append(runtime('node', text.splitlines()[0], 'pinned', rel))
+            elif f == '.tool-versions':
+                for name, v in re.findall(r'^\s*(nodejs|node|php)\s+(\S+)', slurp(p), re.M):
+                    runtimes.append(runtime('php' if name == 'php' else 'node', v, 'pinned', rel))
+            elif f in FRAMEWORKS:
+                try:
+                    data = json.loads(slurp(p))
+                    deps = {}
+                    for k in ('peerDependencies', 'devDependencies', 'dependencies', 'require-dev', 'require'):
+                        if isinstance(data.get(k), dict):
+                            deps.update(data[k])
+                    want = deps.get('php') if f == 'composer.json' else (data.get('engines') or {}).get('node')
+                    if want:
+                        runtimes.append(runtime('php' if f == 'composer.json' else 'node', want, 'pinned', rel))
+                    for name in FRAMEWORKS[f]:
+                        if deps.get(name):
+                            frameworks.setdefault(name, {'constraint': str(deps[name])[:80], 'file': rel})
+                except Exception:
+                    pass
+    return [r for r in runtimes if r], frameworks
+
+def package_version(query):
+    # (version, distro) of an installed package: a "/path" it owns, or its name. distro: built by the
+    # distribution, which backports security fixes without changing the version number.
+    text = ''
+    if os.path.exists('/usr/bin/dpkg-query'):
+        name = query
+        if query.startswith('/'):
+            name = run(['dpkg-query', '-S', query]).split(': ')[0].split(',')[0].strip()
+        if name:
+            text = run(['dpkg-query', '-W', '-f', '$' '{Version}', name])
+    elif os.path.exists('/usr/bin/rpm'):
+        r = run(['rpm', '-qf' if query.startswith('/') else '-q', '--qf', '%{VERSION}-%{RELEASE} %{VENDOR}', query])
+        text = '' if 'not installed' in r or 'not owned' in r else r
+    m = re.match(r'^(?:\d+:)?(\d+\.\d+\.\d+)', text)
+    return (m.group(1), not re.search(r'nodesource|sury|remi', text, re.I)) if m else (None, False)
+
+def node_version(exe):
+    # Read from files, never by running the binary: this scan is root and the binary may be a user's.
+    m = re.search(r'/v?(\d+\.\d+\.\d+)/', exe)
+    if m:
+        return m.group(1), False
+    text = slurp(os.path.join(os.path.dirname(exe), '..', 'include', 'node', 'node_version.h'))
+    v = [re.search(r'#define NODE_' + k + r'_VERSION (\d+)', text) for k in ('MAJOR', 'MINOR', 'PATCH')]
+    if all(v) and not exe.startswith('/usr/bin/'):
+        return '.'.join(x.group(1) for x in v), False
+    return package_version(exe)
+
+def running():
+    # [(folder, runtime)] for everything running now: containers, node processes, PHP-FPM sites.
+    out = []
+    ids = run(['docker', 'ps', '-q', '--no-trunc']).split()
+    try:
+        boxes = json.loads(run(['docker', 'inspect'] + ids, 60)) if ids else []
+    except Exception:
+        boxes = []
+    for c in boxes:
+        conf = c.get('Config') or {}
+        labels = conf.get('Labels') or {}
+        env = dict(e.split('=', 1) for e in conf.get('Env') or [] if '=' in e)
+        folders = {labels.get('com.docker.compose.project.working_dir')} | {m.get('Source') for m in c.get('Mounts') or [] if m.get('Type') == 'bind'}
+        for product, key in (('node', 'NODE_VERSION'), ('php', 'PHP_VERSION')):
+            if re.match(r'^v?\d+\.\d+\.\d+$', env.get(key, '')):
+                item = runtime(product, env[key], 'running', 'container ' + str(c.get('Name', '')).lstrip('/'))
+                out += [(os.path.realpath(d), item) for d in folders if d]
+    for pid in (x for x in os.listdir('/proc') if x.isdigit()) if os.path.isdir('/proc') else []:
+        try:
+            exe = os.readlink('/proc/' + pid + '/exe')
+            if os.path.basename(exe) not in ('node', 'nodejs'):
+                continue
+            if re.search(r'docker[-/]|containerd|libpod|kubepods', slurp('/proc/' + pid + '/cgroup')):
+                continue
+            cwd = os.path.realpath(os.readlink('/proc/' + pid + '/cwd'))
+        except Exception:
+            continue
+        v, distro = node_version(exe)
+        if v:
+            out.append((cwd, runtime('node', v, 'running', 'process on the server', distro)))
+    for f in glob.glob('/etc/nginx/sites-enabled/*') + glob.glob('/etc/nginx/conf.d/*.conf'):
+        text = re.sub(r'#.*', '', slurp(f))
+        roots = re.findall(r'\broot\s+["\']?([^;"\']+)["\']?\s*;', text)
+        for sock in set(re.findall(r'\bfastcgi_pass\s+unix:([^;\s]+)', text)):
+            m = re.search(r'php(\d\.\d+)-fpm', os.path.realpath(sock)) or re.search(r'php(\d)(\d+)', sock)
+            names = ['php' + '.'.join(m.groups()) + '-fpm', 'php' + ''.join(m.groups()).replace('.', '') + '-php-fpm'] if m else ['php-fpm']
+            for name in names:
+                v, distro = package_version(name)
+                if v:
+                    out += [(os.path.realpath(r.strip()), runtime('php', v, 'running', 'PHP-FPM on the server', distro)) for r in roots]
+                    break
+    return out
+
 repos = []
 total = 0
+cut = False
+RUNNING = running()
 if ONLY:
     ONLY = os.path.realpath(ONLY)
     if not os.path.exists(os.path.join(ONLY, '.git')):
@@ -248,10 +404,15 @@ if ONLY:
         raise SystemExit(0)
 for path in ([ONLY] if ONLY else find_repos()):
     last = git(path, 'log', '-1', '--format=%H%x09%ct%x09%s').split('\t')
-    locks = lockfiles(path) if total < MAX_PACKAGES else []
+    locks = lockfiles(path)
     for l in locks:
-        l['packages'] = l['packages'][:max(0, MAX_PACKAGES - total)]
+        if len(l['packages']) > MAX_PACKAGES - total:
+            l['packages'] = l['packages'][:max(0, MAX_PACKAGES - total)]
+            l['error'] = 'not fully checked: too many packages in this scan'
+            cut = True
         total += len(l['packages'])
+    runtimes, frameworks = declared(path)
+    runtimes = [r for d, r in RUNNING if d == path or d.startswith(path + '/')] + runtimes
     status = git(path, 'status', '--porcelain', '--untracked-files=no')
     repos.append({
         'path': path,
@@ -263,8 +424,10 @@ for path in ([ONLY] if ONLY else find_repos()):
         'subject': last[2] if len(last) > 2 else '',
         'dirty': len([l for l in status.splitlines() if l.strip()]),
         'lockfiles': locks,
+        'runtimes': runtimes,
+        'frameworks': frameworks,
     })
-print(json.dumps({'repos': repos, 'truncated': total >= MAX_PACKAGES}))
+print(json.dumps({'repos': repos, 'truncated': cut}))
 `;
 
 // What the package manager would upgrade (apt on Ubuntu / Debian, dnf on AlmaLinux / RHEL, yum on
@@ -472,34 +635,44 @@ print(json.dumps({
 const APT_ENV = 'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a';
 const DPKG_OPTS = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
 
+const { assess, stackOf, stackChecks } = require('../releases');
+
 const SEVERITIES = ['critical', 'high', 'moderate', 'low', 'unknown'];
 const rank = (s) => SEVERITIES.indexOf(s);
 
 /**
  * Pure: joins the server scan with OSV's answers. Each repo gets its findings (worst first,
- * each with the lockfiles that pin it), counts per severity and a package total; the raw
- * package lists are dropped.
+ * each with the lockfiles that pin it, or for PHP and Node.js where that version is used), counts
+ * per severity, a package total, and its stack: each runtime and framework with its support status
+ * and upgrades (lines: the release lines from releases.js). The raw package lists are dropped.
  */
-function withFindings(scan, hits) {
+function withFindings(scan, hits, lines = {}) {
   const repos = scan.repos.map((r) => {
     const byKey = new Map();
     let packages = 0;
+    const add = (ecosystem, name, version, file) => {
+      for (const f of hits.get(`${ecosystem}\0${name}\0${version}`) || []) {
+        const k = `${f.id}\0${f.package}\0${f.version}`;
+        if (!byKey.has(k)) byKey.set(k, { ...f, files: [] });
+        const e = byKey.get(k);
+        if (!e.files.includes(file)) e.files.push(file);
+      }
+    };
+    for (const x of stackChecks(r)) add(x.ecosystem, x.name, x.version, x.source);
     const lockfiles = r.lockfiles.map((l) => {
       packages += l.packages.length;
-      for (const [name, version] of l.packages) {
-        for (const f of hits.get(`${l.ecosystem}\0${name}\0${version}`) || []) {
-          const k = `${f.id}\0${f.package}\0${f.version}`;
-          if (!byKey.has(k)) byKey.set(k, { ...f, files: [] });
-          const e = byKey.get(k);
-          if (!e.files.includes(l.file)) e.files.push(l.file);
-        }
-      }
+      for (const [name, version] of l.packages) add(l.ecosystem, name, version, l.file);
       return { file: l.file, ecosystem: l.ecosystem, packages: l.packages.length, error: l.error || null };
     });
     const findings = [...byKey.values()].sort((a, b) => rank(a.severity) - rank(b.severity) || a.package.localeCompare(b.package));
     const counts = Object.fromEntries(SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length]));
-    const { lockfiles: _drop, ...rest } = r;
-    return { ...rest, lockfiles, packages, findings, counts };
+    const stack = stackOf(r).map(({ ecosystem, package: pkg, ...i }) => ({
+      ...i,
+      ...assess(i.product, i.version || i.within, lines[i.product]),
+      cves: i.cveChecked ? findings.filter((f) => f.ecosystem === ecosystem && f.package === pkg && f.version === i.version).length : null,
+    }));
+    const { lockfiles: _drop, runtimes: _runtimes, frameworks: _frameworks, ...rest } = r;
+    return { ...rest, lockfiles, packages, findings, counts, stack };
   });
   return { repos, truncated: !!scan.truncated };
 }

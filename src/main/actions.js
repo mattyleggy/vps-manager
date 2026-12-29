@@ -17,6 +17,7 @@
 //   forModel    optional (result, input) => what the model should see instead of the raw
 //               result (trim bulk, hide secrets)
 
+const { stackOf, stackChecks } = require('./releases');
 const fixedPlatform = require('./remote/platform').fixed;
 const dns = require('dns').promises;
 const net = require('net');
@@ -95,15 +96,22 @@ function launchInput(a, { hasToken, certEmail }) {
   return L;
 }
 
-module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, activity, detect, security, osv, traffic, geoip, address, shellJob, job, platform = fixedPlatform() }) => {
+module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, activity, detect, security, osv, releases, traffic, geoip, address, shellJob, job, platform = fixedPlatform() }) => {
   // The server's own public IP (see remote/address.js); null when it can't be worked out.
   const publicIp = () => (address ? address.publicIp().catch(() => null) : Promise.resolve(null));
-  // The last repository scan, so reopening the screen (or the assistant asking) doesn't re-run it.
+  // The last repository scan, so reopening the screen (or the assistant asking) soon after doesn't
+  // re-run it. Versions and advisories change daily, so an older one is not shown as current.
+  const REPO_SCAN_MAX_AGE = 15 * 60; // seconds
   let repoScan = null;
 
-  /** Check a repos scan's pinned packages against OSV.dev; OSV being unreachable is reported, not thrown. */
+  /**
+   * Check a repos scan's pinned packages, PHP and Node.js against OSV.dev, and its runtimes and
+   * frameworks against the current releases. A source being unreachable is reported, not thrown.
+   */
   async function checkRepos(scan) {
     const packages = scan.repos.flatMap((r) => r.lockfiles.flatMap((l) => l.packages.map(([name, version]) => ({ ecosystem: l.ecosystem, name, version }))));
+    packages.push(...scan.repos.flatMap((r) => stackChecks(r)));
+    const current = releases.lookup(scan.repos.flatMap((r) => stackOf(r).map((i) => i.product)));
     let hits = new Map();
     let osvError = null;
     try {
@@ -111,10 +119,11 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
     } catch (e) {
       osvError = `Could not reach OSV.dev: ${e.message}`;
     }
-    const result = security.withFindings(scan, hits);
+    const { lines, errors } = await current;
+    const result = security.withFindings(scan, hits, lines);
     const checkedAt = Date.now() / 1000;
     for (const r of result.repos) r.checkedAt = checkedAt;
-    return { result, osvError };
+    return { result, osvError, releaseError: errors.length ? `Some release information could not be loaded (${errors.join('; ')})` : null };
   }
 
   /** Resolve domains from this PC: does each point at the server ('ok'), elsewhere, or nowhere ('none')? */
@@ -337,13 +346,13 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
     {
       id: 'security:repos',
       description:
-        'Security check of the git repositories cloned on the server: finds every checkout under /opt, /srv, /var/www, /home, /root (and every deploy project folder), reads its lockfiles (package-lock.json, yarn.lock, pnpm-lock.yaml, composer.lock, Pipfile.lock, poetry.lock, uv.lock, requirements*.txt, Cargo.lock, Gemfile.lock, go.mod) and checks each pinned package version against the OSV.dev vulnerability database. Returns each repo (path, origin, branch, last commit, uncommitted changes) with its known vulnerabilities (advisory id, severity, package, installed version, fixed versions). The result is cached; refresh: true scans again. Read-only.',
+        'Security check of the git repositories cloned on the server: finds every checkout under /opt, /srv, /var/www, /home, /root (and every deploy project folder), reads its lockfiles (package-lock.json, yarn.lock, pnpm-lock.yaml, composer.lock, Pipfile.lock, poetry.lock, uv.lock, requirements*.txt, Cargo.lock, Gemfile.lock, go.mod) and checks each pinned package version against the OSV.dev vulnerability database. Returns each repo (path, origin, branch, last commit, uncommitted changes) with its known vulnerabilities (advisory id, severity, package, installed version, fixed versions; for PHP and Node.js themselves the ecosystem is "Bitnami"). Each repo also has a stack: the PHP, Node.js, Next.js, Nuxt, React, Vue, Laravel and Symfony versions it uses, with kind (running = seen running on the server now, locked = from a lockfile, pinned = named in a Dockerfile, compose or version file, requires = only a range), support status (eol, ending = support ends within 90 days, security = security fixes only, supported, unknown), supportedUntil, latestInLine (newest patch of the same release line), upgradeTo (newest recommended release line) and cves (null = not checked, because the exact version is unknown or, with distro: true, because the Linux distribution backports fixes to that version). Release data is fetched live on each scan. A result is reused for up to 15 minutes; refresh: true scans again now. Read-only.',
       input: obj({ refresh: { type: 'boolean', description: 'Scan again instead of returning the last result' } }),
       async run({ refresh } = {}) {
-        if (repoScan && !refresh && repoScan.host === `${ssh.info.host}:${ssh.info.port}`) return repoScan;
-        const { result, osvError } = await checkRepos(await security.repos());
-        const out = { ...result, osvError, scannedAt: Date.now() / 1000, host: `${ssh.info.host}:${ssh.info.port}` };
-        if (!osvError) repoScan = out;
+        if (repoScan && !refresh && repoScan.host === `${ssh.info.host}:${ssh.info.port}` && Date.now() / 1000 - repoScan.scannedAt < REPO_SCAN_MAX_AGE) return repoScan;
+        const { result, osvError, releaseError } = await checkRepos(await security.repos());
+        const out = { ...result, osvError, releaseError, scannedAt: Date.now() / 1000, host: `${ssh.info.host}:${ssh.info.port}` };
+        if (!osvError && !releaseError) repoScan = out;
         return out;
       },
       forModel: (r) => ({
@@ -353,21 +362,21 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
     },
     {
       id: 'security:repo',
-      description: 'Scan one git checkout on the server again (its lockfiles, checked against OSV.dev) and update the cached security_repos result for it. Returns that repo with its known vulnerabilities. Read-only.',
+      description: 'Scan one git checkout on the server again (its lockfiles and its PHP, Node.js and framework versions, checked against OSV.dev and the current releases) and update the cached security_repos result for it. Returns that repo with its known vulnerabilities. Read-only.',
       input: obj({ path: str('Absolute path of the checkout, as security_repos lists it') }, ['path']),
       async run({ path } = {}) {
         if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('path must be the absolute path of a checkout on the server');
         const scan = await security.repos(path);
         if (scan.error) throw new Error(scan.error);
-        const { result, osvError } = await checkRepos(scan);
+        const { result, osvError, releaseError } = await checkRepos(scan);
         const repo = result.repos[0];
-        if (osvError) return { repo, osvError };
+        if (osvError || releaseError) return { repo, osvError, releaseError };
         if (repoScan && repoScan.host === `${ssh.info.host}:${ssh.info.port}`) {
           const i = repoScan.repos.findIndex((r) => r.path === repo.path);
           if (i >= 0) repoScan.repos[i] = repo;
           else repoScan.repos.push(repo);
         }
-        return { repo, osvError: null };
+        return { repo, osvError: null, releaseError: null };
       },
     },
     {

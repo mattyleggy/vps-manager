@@ -58,7 +58,35 @@ const ghHooks = []; // webhooks the fake repo already has
 process.env.VULTR_API_KEY = 'vultr-test';
 const vultrCalls = [];
 const VULTR_RECORDS = [{ id: 'r9', type: 'CNAME', name: 'www', data: 'example.com', priority: -1, ttl: 300 }];
+// Versions and advisories for the Repositories screen: Node 20 is past support, 26 is current.
+const REPO_SCAN = {
+  truncated: false,
+  repos: [
+    {
+      path: '/opt/apps/app', project: 'app', origin: 'git@github.com:me/app.git', branch: 'master', commit: 'abcdef123456', committed: 1000, subject: 'x', dirty: 0,
+      lockfiles: [{ file: 'package-lock.json', ecosystem: 'npm', packages: [['next', '16.5.3']] }],
+      runtimes: [
+        { product: 'node', version: '20.11.1', constraint: null, kind: 'running', source: 'container app-web-1', distro: false },
+        { product: 'php', version: '8.6.0', constraint: null, kind: 'running', source: 'PHP-FPM on the server', distro: true },
+      ],
+      frameworks: { next: { constraint: '^16', file: 'package.json' } },
+    },
+  ],
+};
+const line = (name, eolFrom, latest) => ({ name, isLts: true, isEol: false, isEoas: false, eolFrom, latest: { name: latest } });
+const FEEDS = [
+  ['endoflife.date/api/v1/products/nodejs', { result: { releases: [line('26', '2099-04-30', '26.15.0'), line('20', '2020-04-30', '20.20.0')] } }],
+  ['endoflife.date/api/v1/products/nextjs', { result: { releases: [line('16', '2099-10-22', '16.5.3')] } }],
+  ['endoflife.date/api/v1/products/php', { result: { releases: [line('8.6', '2099-12-31', '8.6.1')] } }],
+  ['nodejs.org/dist', [{ version: 'v26.15.1' }]],
+  ['php.net/releases', { 8: { 8.6: { version: '8.6.1' } } }],
+  ['registry.npmjs.org/next', { 'dist-tags': { latest: '16.5.3' }, versions: { '16.5.3': {} } }],
+  ['api.osv.dev/v1/vulns/', { id: 'BIT-node-1', summary: 'Node flaw', aliases: ['CVE-2026-1'], database_specific: { severity: 'High' } }],
+];
 global.fetch = async (url, opts = {}) => {
+  if (String(url).endsWith('/querybatch')) return new Response(JSON.stringify({ results: JSON.parse(opts.body).queries.map((q) => (q.package.name === 'node' || q.package.name === 'php' ? { vulns: [{ id: 'BIT-node-1', modified: 'm' }] } : {})) }));
+  const feed = FEEDS.find(([part]) => String(url).includes(part));
+  if (feed) return new Response(JSON.stringify(feed[1]));
   if (String(url).startsWith('https://api.vultr.com/')) {
     vultrCalls.push({ url: String(url), method: opts.method || 'GET', auth: opts.headers && opts.headers.Authorization, body: opts.body ? JSON.parse(opts.body) : null });
     if ((opts.method || 'GET') !== 'GET') return new Response(JSON.stringify({ record: { id: 'r10' } }), { status: 201 });
@@ -93,6 +121,7 @@ ${INSTANCE_IP}
       if (input.op === 'read') return [0, JSON.stringify({ path: input.path, size: 19, mtime: 1, mode: '-rw-r--r--', owner: 'apache:apache', truncated: false, content: '<?php echo "hi";\n' })];
       return [0, JSON.stringify({ path: input.path, entries: [entry('wp-content', 'dir', 4096), entry('index.php', 'file', 19)], total: 2, truncated: false })];
     }
+    if (stdin.includes('def lockfiles(')) return [0, JSON.stringify(REPO_SCAN)];
     // the activity scan also reads history.jsonl, so it is matched before the deploy status
     if (stdin.includes("b'DEPLOY_PROJECT='")) return [0, JSON.stringify(activityScan())];
     // the full deploy history (Deployments screen) also reads history.jsonl
@@ -650,6 +679,14 @@ app.whenReady().then(async () => {
   expect('a file opens as text, with the way back up', await until(`t.view().includes('<?php echo "hi";') && !!t.btn('Back to folder')`, 8000), await js(`t.view()`));
   await js(`t.btn('www', document.querySelector('#view .crumbs')).click()`);
   expect('the breadcrumbs go back up', await until(`!!document.querySelector('#view .crumbs') && document.querySelector('#view .crumbs').innerText.replace(/\\s+/g, ' ').trim() === '/ › var › www'`, 8000), await js(`t.view()`));
+
+  // ---- Repositories: runtime and framework versions, their support status and CVEs
+  await js(`t.nav('Repositories')`);
+  expect('a repository shows the versions it runs', await until(`t.view().includes('Node.js 20.11.1') && t.view().includes('Next.js 16.5.3')`, 8000), await js(`t.view()`));
+  await js(`document.querySelector('.repo-toggle').click()`);
+  const stack = await js(`t.view()`);
+  expect('its details give support status, the upgrade and the CVEs', /End of life/.test(stack) && stack.includes('26.15.1') && stack.includes('CVE-2026-1') && stack.includes('container app-web-1'), stack);
+  expect('PHP from the distribution is not matched against CVEs', stack.includes('not checked') && (await js(`document.querySelectorAll('.repo-detail .table-wrap')[1].querySelectorAll(':scope tbody tr').length`)) === 1, stack);
 
   // ---- a basic server: no GitHub deploys, auto-deploy or Vultr
   expect('a full server has every screen', await js(`['Deployments', 'Auto-deploy', 'DNS', 'Instance', 'Files', 'Docker'].every(${inNav})`), await js(`document.getElementById('nav').innerText`));

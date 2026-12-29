@@ -729,6 +729,8 @@ td button.link { color: #c4b8ff; }
 
 /* Repositories: one summary row per repo, expanding to its findings. */
 tr.repo-row { cursor: pointer; }
+.stack-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.mono.text-warn { color: #fcd34d; }
 td.repo-chev { width: 28px; padding-right: 0; }
 .repo-toggle { display: inline-flex; background: none; border: 0; padding: 2px; color: var(--faint); cursor: pointer; transition: transform 0.15s var(--ease); transform: rotate(-90deg); }
 .repo-toggle[aria-expanded='true'] { transform: none; color: var(--text); }

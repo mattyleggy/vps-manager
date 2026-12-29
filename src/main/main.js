@@ -42,6 +42,7 @@ const detect = require('./remote/detect')(ssh, nginx, deploy);
 const vultr = require('./vultr')({ key: () => store.vultrKey() });
 const security = require('./remote/security')(ssh);
 const osv = require('./osv')();
+const releases = require('./releases')();
 const traffic = require('./remote/traffic')(ssh, nginx, platform);
 const geoip = require('./geoip')({ file: () => path.join(app.getPath('userData'), 'geoip-cache.json') });
 
@@ -81,7 +82,7 @@ const shellJob = (title, cmd, { read = false, what } = {}) =>
   });
 
 // ---- actions: everything the app can do on the server (see actions.js) ----
-const actions = defineActions({ ssh, store, system, nginx, docker, deploy, github, vultr, activity, detect, security, osv, traffic, geoip, address, shellJob, job, platform });
+const actions = defineActions({ ssh, store, system, nginx, docker, deploy, github, vultr, activity, detect, security, osv, releases, traffic, geoip, address, shellJob, job, platform });
 const actionsById = new Map(actions.map((a) => [a.id, a]));
 
 // ---- review before apply ----
