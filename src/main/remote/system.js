@@ -1,13 +1,26 @@
 'use strict';
 
 const INFO_SCRIPT = String.raw`
-import json, os, shutil, subprocess
+import glob, json, os, re, shutil, subprocess
 
 def sh(c):
     try:
-        return subprocess.run(c, shell=True, capture_output=True, text=True, timeout=10).stdout.strip()
+        return subprocess.run(c, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10).stdout.strip()
     except Exception:
         return ''
+
+# Ubuntu has ufw; AlmaLinux and the rest of the RHEL family have firewalld.
+firewall = 'firewalld' if shutil.which('firewall-cmd') and not shutil.which('ufw') else 'ufw'
+
+def reboot_required():
+    if os.path.exists('/var/run/reboot-required'):
+        return True
+    if shutil.which('apt-get'):
+        return False
+    # No such marker outside Debian/Ubuntu: a newer kernel than the running one is installed.
+    key = lambda v: [(1, int(x)) if x.isdigit() else (0, x) for x in re.split(r'[.-]', v)]
+    kernels = sorted((n for n in (os.path.basename(p)[len('vmlinuz-'):] for p in glob.glob('/boot/vmlinuz-*')) if 'rescue' not in n), key=key)
+    return bool(kernels) and kernels[-1] != os.uname().release
 
 osr = {}
 try:
@@ -33,8 +46,9 @@ print(json.dumps({
     'cpus': os.cpu_count(),
     'mem': {'total': mem.get('MemTotal', 0), 'available': mem.get('MemAvailable', 0)},
     'disk': {'total': d.total, 'used': d.used, 'free': d.free},
-    'rebootRequired': os.path.exists('/var/run/reboot-required'),
-    'services': {s: sh('systemctl is-active ' + s) or 'not installed' for s in ['nginx', 'docker', 'deploy-agent', 'ufw']},
+    'rebootRequired': reboot_required(),
+    'firewall': firewall,
+    'services': {s: sh('systemctl is-active ' + s) or 'not installed' for s in ['nginx', 'docker', 'deploy-agent', firewall]},
     'versions': {
         'nginx': sh('command -v nginx >/dev/null && nginx -v 2>&1').replace('nginx version: ', ''),
         'docker': sh('command -v docker >/dev/null && docker --version 2>/dev/null'),
@@ -86,7 +100,7 @@ print(json.dumps({
 `;
 
 // The last 24 hours of CPU, memory, network, disk and load, from sysstat (sar). sysstat's
-// collector writes a sample every few minutes to /var/log/sysstat/saDD; sadf turns those files
+// collector writes a sample every few minutes to /var/log/sysstat/saDD (/var/log/sa/saDD on AlmaLinux); sadf turns those files
 // into JSON. Returned as parallel arrays (one entry per sample) to keep the transfer small.
 const HISTORY_SCRIPT = String.raw`
 import calendar, json, os, re, shutil, subprocess, time
@@ -99,7 +113,9 @@ try:
 except Exception:
     out['enabled'] = out['installed']
 try:
-    out['collecting'] = subprocess.run(['systemctl', 'is-active', 'sysstat-collect.timer'], capture_output=True, text=True, timeout=5).stdout.strip() == 'active'
+    active = lambda unit: subprocess.run(['systemctl', 'is-active', unit], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=5).stdout.strip() == 'active'
+    # CentOS 7 has no timer for it: cron (crond) runs the collector from /etc/cron.d/sysstat.
+    out['collecting'] = active('sysstat-collect.timer') or (os.path.exists('/etc/cron.d/sysstat') and active('crond'))
 except Exception:
     pass
 
@@ -120,7 +136,7 @@ SKIP = ('lo', 'veth', 'docker', 'br-', 'virbr')
 intervals = []
 for f in files if out['installed'] else []:
     try:
-        r = subprocess.run(['sadf', '-j', f, '--', '-u', '-r', '-S', '-b', '-q', '-n', 'DEV'], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(['sadf', '-j', f, '--', '-u', '-r', '-S', '-b', '-q', '-n', 'DEV'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
         stats = json.loads(r.stdout)['sysstat']['hosts'][0].get('statistics', [])
     except Exception:
         continue
@@ -173,16 +189,28 @@ print(json.dumps(out))
 const ENABLE_HISTORY = `set -e
 if ! command -v sadf >/dev/null; then
   echo "Installing sysstat..."
-  apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sysstat
+  if command -v apt-get >/dev/null; then
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sysstat
+  else
+    "$(command -v dnf || command -v yum)" install -y -q sysstat
+  fi
 fi
 if [ -f /etc/default/sysstat ]; then sed -i 's/^ENABLED=.*/ENABLED="true"/' /etc/default/sysstat; fi
-mkdir -p /etc/systemd/system/sysstat-collect.timer.d
-printf '[Timer]\\nOnCalendar=\\nOnCalendar=*:00/2\\n' > /etc/systemd/system/sysstat-collect.timer.d/vps-manager.conf
-systemctl daemon-reload
-systemctl enable --now sysstat
-systemctl enable sysstat-collect.timer
-systemctl restart sysstat-collect.timer
+if systemctl cat sysstat-collect.timer >/dev/null 2>&1; then
+  mkdir -p /etc/systemd/system/sysstat-collect.timer.d
+  printf '[Timer]\\nOnCalendar=\\nOnCalendar=*:00/2\\n' > /etc/systemd/system/sysstat-collect.timer.d/vps-manager.conf
+  systemctl daemon-reload
+  systemctl enable sysstat
+  systemctl start sysstat
+  systemctl enable sysstat-collect.timer
+  systemctl restart sysstat-collect.timer
+else
+  # CentOS 7: sysstat has no timer there; cron runs its collector every 10 minutes.
+  sed -i -E 's#^\\*/[0-9]+( \\* \\* \\* \\* root /usr/lib(64)?/sa/sa1 )#*/2\\1#' /etc/cron.d/sysstat
+  systemctl enable sysstat crond
+  systemctl start sysstat crond
+fi
 echo "sysstat is collecting a sample every 2 minutes. The 24-hour graphs fill in from now on."`;
 
 module.exports = (ssh) => ({

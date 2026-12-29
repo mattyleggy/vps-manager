@@ -23,7 +23,12 @@ const MODES = {
   server: `Mode: Server. Besides the app's own tools you can run any shell command with server_command. Prefer a dedicated tool when one fits, since its review card is clearer; use server_command for everything else: investigating problems (logs, journalctl, systemctl status, config files, disk, packages, processes, network) and fixing them. The user must press Run on every command, read-only ones included, so don't waste their clicks: combine related checks into one command, and don't re-run something whose output you already have. Commands run non-interactively without a terminal: avoid editors, pagers and prompts (use --no-pager, -y, cat, tee, sed -i). Before changing a file, back it up or show what will change; after a change, verify it worked (for example nginx -t, systemctl status).`,
 };
 
-const systemPrompt = (server, mode) => `You are the assistant built into VPS Manager, a desktop app that manages one Ubuntu server over SSH. You are connected to ${server}. The app covers four areas: nginx sites and their HTTPS certificates, Docker containers and compose projects, push-to-deploy from GitHub through a webhook agent on the server, and DNS records for domains hosted on the user's Vultr account (the dns_ tools; these call the Vultr API rather than the server).
+// On a "basic" server (see isBasic in main.js) these are switched off: GitHub deploys, the deploy
+// agent and Vultr. dns_check stays: it only looks up where a domain points.
+const BASIC_HIDDEN = /^(deploy|github|vultr|activity):|^dns:(?!check$)/;
+const BASIC_NOTE = `This server is set up as a basic server: GitHub deploys, the deploy agent and Vultr (DNS records, the instance) are switched off for it, and you have no tools for them. Do not suggest them. What you have here: nginx sites and certificates, Docker containers and compose projects, the server's health and package updates. The user can browse the server's files on the Files screen, which starts in /var/www/html; you cannot see files yourself except through server_command in Server mode.`;
+
+const systemPrompt = (server, mode, os, basic) => `You are the assistant built into VPS Manager, a desktop app that manages one Linux server (Ubuntu, AlmaLinux and its RHEL relatives, or CentOS 7) over SSH. You are connected to ${server}${os ? `, which runs ${os}` : ''}. Use the commands that fit it: apt and ufw on Ubuntu; dnf (yum on CentOS 7, whose systemd also lacks \"enable --now\"), firewalld and SELinux on AlmaLinux and CentOS, where nginx workers run as "nginx" and sites are still kept in /etc/nginx/sites-available. The app covers four areas: nginx sites and their HTTPS certificates, Docker containers and compose projects, push-to-deploy from GitHub through a webhook agent on the server, and DNS records for domains hosted on the user's Vultr account (the dns_ tools; these call the Vultr API rather than the server).
 
 How changes work. Tools described as "CHANGES THE SERVER" do not run when you call them. The app first shows the user a card in this panel with what will happen and the exact commands, and asks whether to run it; nothing runs unless they press Run. That card is the question, so when the user has asked for something, call the tool rather than also asking "shall I go ahead?" in chat. Before every change tool call, say in a sentence or two what you are about to do and why, so the user can decide from your words and the card together. If a tool result says the user chose not to run it, do not call it again; ask what they would like instead.
 
@@ -33,7 +38,7 @@ Use judgement about scope. Do what was asked and no more: don't restart, prune o
 
 Replies are read in a narrow side panel next to the screen the user is working in. Keep them short and direct: lead with the answer or the outcome, then only the details that matter. The panel renders paragraphs, bullet lists, **bold**, \`inline code\` and fenced code blocks; it does not render tables or headings.
 
-${MODES[mode] || MODES.agent}`;
+${basic ? `${BASIC_NOTE}\n\n` : ''}${MODES[mode] || MODES.agent}`;
 
 function clip(text) {
   if (text.length <= RESULT_LIMIT) return text;
@@ -51,7 +56,7 @@ function describeError(err, hasSavedKey) {
   return hasSavedKey ? err.message : `${err.message}\n\nNo Anthropic API key is saved. Add one in Settings.`;
 }
 
-function createChat({ actions, runAction, emit, apiKey, serverLabel }) {
+function createChat({ actions, runAction, emit, apiKey, serverLabel, serverOs = async () => '', basic = () => false }) {
   const byTool = new Map(actions.map((a) => [toolName(a.id), a]));
   // Fixed order and content: the tool list is part of the cached prompt prefix.
   const tools = actions.map((a) => ({
@@ -64,11 +69,14 @@ function createChat({ actions, runAction, emit, apiKey, serverLabel }) {
   let messages = []; // Anthropic message params: the model's view of the conversation
   let controller = null;
   let mode = 'agent'; // the current turn's mode: 'agent' or 'server'
+  let lite = false; // the current turn is on a basic server
+  const basicTools = tools.filter((t) => !BASIC_HIDDEN.test(byTool.get(t.name).id));
 
   async function runTool(call) {
     const base = { type: 'tool_result', tool_use_id: call.id };
     const action = byTool.get(call.name);
     if (!action) return { ...base, is_error: true, content: `Unknown tool ${call.name}` };
+    if (lite && BASIC_HIDDEN.test(action.id)) return { ...base, is_error: true, content: `${call.name} is switched off on this server (it is set up as a basic server: no GitHub deploys, deploy agent or Vultr). Nothing was run.` };
     if (action.serverMode && mode !== 'server') {
       return { ...base, is_error: true, content: 'server_command is switched off because the assistant is in Agent mode. Nothing was run. Use the other tools, or tell the user the command and that they can switch the assistant to Server mode to let you run it.' };
     }
@@ -99,11 +107,14 @@ function createChat({ actions, runAction, emit, apiKey, serverLabel }) {
 
   /** opts.mode: 'agent' (default, the app's tools only) or 'server' (may also run shell commands). */
   async function send(text, opts = {}) {
+    // Asked before the busy check, so nothing awaits between that check and taking the turn.
+    const os = await Promise.resolve(serverOs()).catch(() => '');
     if (controller) throw new Error('The assistant is still working on the previous message');
     if (!text.trim()) return;
     const server = serverLabel();
     if (!server) throw new Error('Connect to the server first');
     mode = opts.mode === 'server' ? 'server' : 'agent';
+    lite = !!basic();
 
     controller = new AbortController();
     const key = apiKey();
@@ -128,8 +139,8 @@ function createChat({ actions, runAction, emit, apiKey, serverLabel }) {
             betas: ['server-side-fallback-2026-07-01'],
             fallbacks: 'default',
             cache_control: { type: 'ephemeral' },
-            system: systemPrompt(server, mode),
-            tools,
+            system: systemPrompt(server, mode, os, lite),
+            tools: lite ? basicTools : tools,
             messages: log,
           },
           { signal: controller.signal }

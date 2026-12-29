@@ -1,6 +1,6 @@
 'use strict';
 // Security screens: the git checkouts on the server with the dependencies their lockfiles pin
-// (checked against OSV.dev by src/main/osv.js), and the apt updates the server is waiting on.
+// (checked against OSV.dev by src/main/osv.js), and the apt or dnf updates the server is waiting on.
 // Both scans are read-only.
 
 // Finds git checkouts under the usual app folders (plus every deploy project's folder), and
@@ -32,7 +32,8 @@ except Exception:
 
 def git(path, *args):
     try:
-        r = subprocess.run(['git', '-c', 'safe.directory=*', '-C', path] + list(args), capture_output=True, text=True, timeout=15)
+        # cwd rather than "git -C": CentOS 7's git (1.8.3) has no -C.
+        r = subprocess.run(['git', '-c', 'safe.directory=*'] + list(args), cwd=path, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15)
         return r.stdout.strip() if r.returncode == 0 else ''
     except Exception:
         return ''
@@ -266,17 +267,26 @@ for path in ([ONLY] if ONLY else find_repos()):
 print(json.dumps({'repos': repos, 'truncated': total >= MAX_PACKAGES}))
 `;
 
-// What apt would upgrade, which of those come from a -security pocket, whether a reboot is
-// pending, and whether unattended-upgrades is installing security fixes on its own.
+// What the package manager would upgrade (apt on Ubuntu / Debian, dnf on AlmaLinux / RHEL, yum on
+// CentOS 7), which
+// of those are security fixes (apt: from a -security pocket; dnf: named in a security advisory),
+// whether a reboot is pending, and whether updates are being installed automatically
+// (unattended-upgrades / dnf-automatic).
 const UPDATES_SCRIPT = String.raw`
-import glob, json, os, re, subprocess
+import glob, json, os, re, shutil, subprocess
+
+ENV = dict(os.environ, LANG='C', LC_ALL='C')
 
 def sh(args, timeout=60):
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, LANG='C', LC_ALL='C'))
+        r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, env=ENV)
         return r.stdout
     except Exception:
         return ''
+
+def vkey(v):
+    # As rpm and dpkg order versions: a number is newer than a word (55.9.1.el10 > 55.el10).
+    return [(1, int(x)) if x.isdigit() else (0, x) for x in re.split(r'[.-]', v)]
 
 osr = {}
 try:
@@ -287,72 +297,171 @@ try:
 except Exception:
     pass
 
-sources = {}
-for line in sh(['dpkg-query', '-W', '-f', '$' '{Package}\t$' '{source:Package}\n']).splitlines():
-    p = line.split('\t')
-    if len(p) == 2:
-        sources[p[0]] = p[1] or p[0]
+DNF = None if shutil.which('apt-get') else (shutil.which('dnf') or shutil.which('yum'))
+OLD = bool(DNF) and not shutil.which('dnf')  # yum 3: CentOS 7
+reboot_known = False
+updates, kept, held, times, reboot_pkgs = [], [], [], [], []
+reboot = False
 
-updates = []
-for line in sh(['apt', 'list', '--upgradable']).splitlines():
-    m = re.match(r'^(\S+?)/(\S+)\s+(\S+)\s+(\S+)\s+\[upgradable from: ([^\]]+)\]', line)
-    if not m:
-        continue
-    name, suites = m.group(1), m.group(2).split(',')
-    updates.append({
-        'name': name,
-        'source': sources.get(name, name),
-        'suites': suites,
-        'security': any(s.endswith('-security') for s in suites),
-        'esm': any('esm' in s for s in suites),
-        'available': m.group(3),
-        'arch': m.group(4),
-        'installed': m.group(5).strip(),
-    })
-
-# Packages a plain "apt-get upgrade" would hold back (new dependencies, phased updates).
-sim = sh(['apt-get', '-s', '-o', 'Debug::NoLocking=1', 'upgrade'], 120)
-kept = []
-m = re.search(r'kept back:\n((?:  .*\n)+)', sim)
-if m:
-    kept = m.group(1).split()
-
-stamps = ['/var/lib/apt/periodic/update-success-stamp'] + glob.glob('/var/lib/apt/lists/*_InRelease') + glob.glob('/var/lib/apt/lists/*_Release')
-times = [os.path.getmtime(p) for p in stamps if os.path.exists(p)]
-
-reboot_pkgs = []
-try:
-    reboot_pkgs = sorted(set(open('/var/run/reboot-required.pkgs').read().split()))
-except Exception:
-    pass
-
-kernels = sorted((os.path.basename(p)[len('vmlinuz-'):] for p in glob.glob('/boot/vmlinuz-*')), key=lambda v: [int(x) if x.isdigit() else x for x in re.split(r'[.-]', v)])
-
-auto = {'installed': os.path.exists('/usr/bin/unattended-upgrade'), 'enabled': False, 'lastRun': None}
-for f in glob.glob('/etc/apt/apt.conf.d/*'):
+if DNF:
+    # One line per package dnf would upgrade to. No escapes in the format: dnf adds the newline.
+    avail = {}
+    if OLD:
+        # "name.arch   version   repo", wrapped over two lines when a name is long.
+        text = sh([DNF, '-q', 'check-update'], 170).split('Obsoleting Packages')[0]
+        for m in re.finditer(r'(?:^|\s)(\S+)\.(x86_64|noarch|i[3-6]86|aarch64|ppc64le|ppc64|s390x)\s+(\d\S*)\s+(\S+)', text):
+            avail[(m.group(1), m.group(2))] = [m.group(1), m.group(2), m.group(3), m.group(4), '']
+    else:
+        for line in sh([DNF, '-q', 'repoquery', '--upgrades', '--latest-limit', '1', '--qf', '%{name}|%{arch}|%{evr}|%{repoid}|%{sourcerpm}'], 170).splitlines():
+            p = line.strip().split('|')
+            if len(p) == 5 and p[1] != 'src':
+                avail[(p[0], p[1])] = p
+    inst, srpm = {}, {}
+    names = sorted({k[0] for k in avail})
+    for i in range(0, len(names), 200):
+        for line in sh(['rpm', '-q', '--qf', r'%{NAME}|%{ARCH}|%{EVR}|%{SOURCERPM}\n'] + names[i:i + 200]).splitlines():
+            p = line.split('|')
+            if len(p) == 4:
+                inst.setdefault(p[0], {}).setdefault(p[1], []).append(p[2])
+                srpm[p[0]] = p[3]
+    # "ALSA-2025:7482 Important/Sec. kernel-6.12.0-55.11.1.el10_0.x86_64"
+    adv = {}
+    # CentOS itself publishes no advisories in its repositories, so this finds nothing there.
+    for line in sh([DNF, '-q', 'updateinfo', 'list'] + (['security'] if OLD else ['--updates', '--security']), 170).splitlines():
+        p = line.split()
+        if len(p) < 3 or not re.match(r'^[A-Z][A-Z-]*-\d{4}[:-]\w+$', p[0]):
+            continue
+        m = re.match(r'^(.+)-(?:\d+:)?[^-:]+-[^-]+\.[^.-]+$', p[-1])
+        if m and p[0] not in [a['id'] for a in adv.setdefault(m.group(1), [])]:
+            adv[m.group(1)].append({'id': p[0], 'severity': p[1].split('/')[0]})
+    for (name, arch), p in sorted(avail.items()):
+        have = inst.get(name, {})
+        vers = have.get(arch) or [v for vs in have.values() for v in vs]
+        if not vers:
+            continue  # only offered as a replacement for something else
+        updates.append({
+            'name': name,
+            'source': re.sub(r'-[^-]+-[^-]+\.src\.rpm$', '', p[4] or srpm.get(name, '')) or name,
+            'suites': [p[3]],
+            'security': name in adv,
+            'esm': False,
+            'advisories': adv.get(name, []),
+            'available': p[2],
+            'arch': arch,
+            'installed': sorted(vers, key=vkey)[-1],
+        })
+    held = [l.strip() for l in sh([DNF, '-q', 'versionlock', 'list']).splitlines() if l.strip() and ' ' not in l.strip()]
+    times = [os.path.getmtime(p) for p in glob.glob('/var/cache/dnf/*/repodata/repomd.xml') + glob.glob('/var/cache/libdnf5/*/repodata/repomd.xml') + glob.glob('/var/cache/yum/*/*/*/repomd.xml')]
     try:
-        if re.search(r'APT::Periodic::Unattended-Upgrade\s+"(1|true)"', open(f).read()):
-            auto['enabled'] = True
+        # dnf: "  * kernel". yum-utils on CentOS 7 (its own program): "  kernel -> 3.10.0-1160.119.1.el7".
+        r = subprocess.run(['needs-restarting', '-r'] if OLD else [DNF, '-q', 'needs-restarting', '-r'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60, env=ENV)
+        pkgs = re.findall(r'^\s*\*\s+(\S+)', r.stdout, re.M) + re.findall(r'^\s+(\S+) -> ', r.stdout, re.M)
+        reboot = r.returncode == 1 and bool(pkgs or 'Reboot is required' in r.stdout)
+        reboot_pkgs = sorted(set(pkgs)) if reboot else []
+        reboot_known = reboot or 'Reboot' in r.stdout
     except Exception:
         pass
-try:
-    log = '/var/log/unattended-upgrades/unattended-upgrades.log'
-    auto['lastRun'] = os.path.getmtime(log)
-    tail = open(log, errors='replace').read()[-20000:]
-    m = re.findall(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ INFO (All upgrades installed|No packages found that can be upgraded unattended.*|Packages that will be upgraded: .*)$', tail, re.M)
+
+    conf = ''
+    try:
+        conf = open('/etc/yum/yum-cron.conf' if OLD else '/etc/dnf/automatic.conf').read()
+    except Exception:
+        pass
+    apply = bool(re.search(r'^\s*apply_updates\s*=\s*(yes|true|1)\b', conf, re.M | re.I))
+    timers = [] if OLD else ['dnf-automatic-install.timer', 'dnf-automatic.timer']
+    active = [t for t in timers if sh(['systemctl', 'is-active', t]).strip() == 'active']
+    auto = {
+        'tool': 'dnf-automatic',
+        'installed': os.path.exists('/usr/bin/dnf-automatic') or os.path.exists('/usr/lib/systemd/system/dnf-automatic.timer'),
+        'enabled': 'dnf-automatic-install.timer' in active or (apply and 'dnf-automatic.timer' in active),
+        'scope': 'security' if re.search(r'^\s*upgrade_type\s*=\s*security\b', conf, re.M | re.I) else 'all',
+        'lastRun': None,
+    }
+    if OLD:
+        auto = {
+            'tool': 'yum-cron',
+            'installed': os.path.exists('/usr/sbin/yum-cron'),
+            'enabled': apply and sh(['systemctl', 'is-active', 'yum-cron']).strip() == 'active',
+            'scope': 'security' if re.search(r'^\s*update_cmd\s*=\s*(minimal-)?security', conf, re.M | re.I) else 'all',
+            'lastRun': None,
+        }
+    for t in active:
+        m = re.search(r'@(\d+)', sh(['systemctl', 'show', t, '-p', 'LastTriggerUSec', '--value', '--timestamp=unix']))
+        if m and int(m.group(1)) > (auto['lastRun'] or 0):
+            auto['lastRun'] = int(m.group(1))
+else:
+    sources = {}
+    for line in sh(['dpkg-query', '-W', '-f', '$' '{Package}\t$' '{source:Package}\n']).splitlines():
+        p = line.split('\t')
+        if len(p) == 2:
+            sources[p[0]] = p[1] or p[0]
+
+    for line in sh(['apt', 'list', '--upgradable']).splitlines():
+        m = re.match(r'^(\S+?)/(\S+)\s+(\S+)\s+(\S+)\s+\[upgradable from: ([^\]]+)\]', line)
+        if not m:
+            continue
+        name, suites = m.group(1), m.group(2).split(',')
+        updates.append({
+            'name': name,
+            'source': sources.get(name, name),
+            'suites': suites,
+            'security': any(s.endswith('-security') for s in suites),
+            'esm': any('esm' in s for s in suites),
+            'advisories': [],
+            'available': m.group(3),
+            'arch': m.group(4),
+            'installed': m.group(5).strip(),
+        })
+
+    # Packages a plain "apt-get upgrade" would hold back (new dependencies, phased updates).
+    sim = sh(['apt-get', '-s', '-o', 'Debug::NoLocking=1', 'upgrade'], 120)
+    m = re.search(r'kept back:\n((?:  .*\n)+)', sim)
     if m:
-        auto['lastResult'] = {'at': m[-1][0], 'text': m[-1][1][:300]}
-except Exception:
-    pass
+        kept = m.group(1).split()
+    held = sh(['apt-mark', 'showhold']).split()
+
+    stamps = ['/var/lib/apt/periodic/update-success-stamp'] + glob.glob('/var/lib/apt/lists/*_InRelease') + glob.glob('/var/lib/apt/lists/*_Release')
+    times = [os.path.getmtime(p) for p in stamps if os.path.exists(p)]
+
+    reboot = os.path.exists('/var/run/reboot-required')
+    try:
+        reboot_pkgs = sorted(set(open('/var/run/reboot-required.pkgs').read().split()))
+    except Exception:
+        pass
+
+    auto = {'tool': 'unattended-upgrades', 'installed': os.path.exists('/usr/bin/unattended-upgrade'), 'enabled': False, 'lastRun': None}
+    for f in glob.glob('/etc/apt/apt.conf.d/*'):
+        try:
+            if re.search(r'APT::Periodic::Unattended-Upgrade\s+"(1|true)"', open(f).read()):
+                auto['enabled'] = True
+        except Exception:
+            pass
+    try:
+        log = '/var/log/unattended-upgrades/unattended-upgrades.log'
+        auto['lastRun'] = os.path.getmtime(log)
+        tail = open(log, errors='replace').read()[-20000:]
+        m = re.findall(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ INFO (All upgrades installed|No packages found that can be upgraded unattended.*|Packages that will be upgraded: .*)$', tail, re.M)
+        if m:
+            auto['lastResult'] = {'at': m[-1][0], 'text': m[-1][1][:300]}
+    except Exception:
+        pass
+
+kernels = sorted((n for n in (os.path.basename(p)[len('vmlinuz-'):] for p in glob.glob('/boot/vmlinuz-*')) if 'rescue' not in n), key=vkey)
+if DNF and not reboot_known:
+    # needs-restarting is missing (yum-utils / dnf-plugins-core): go by the kernel alone.
+    reboot = bool(kernels) and kernels[-1] != os.uname().release
 
 print(json.dumps({
+    'manager': 'yum' if OLD else 'dnf' if DNF else 'apt',
     'os': osr.get('PRETTY_NAME', ''),
+    'osId': osr.get('ID', ''),
+    'osVersion': osr.get('VERSION_ID', ''),
     'codename': osr.get('VERSION_CODENAME', ''),
     'updates': updates,
     'keptBack': kept,
-    'held': sh(['apt-mark', 'showhold']).split(),
+    'held': held,
     'listsUpdated': max(times) if times else None,
-    'rebootRequired': os.path.exists('/var/run/reboot-required'),
+    'rebootRequired': reboot,
     'rebootPackages': reboot_pkgs,
     'runningKernel': os.uname().release,
     'newestKernel': kernels[-1] if kernels else None,
@@ -406,12 +515,18 @@ module.exports = (ssh) => ({
   /** path: scan only that checkout; omitted = find and scan every one. */
   repos: (path) => ssh.python(reposScript(path), { sudo: true, timeout: 180000 }),
   updates: () => ssh.python(UPDATES_SCRIPT, { sudo: true, timeout: 180000 }),
-  refreshCommand: () => `${APT_ENV}; apt-get update 2>&1`,
-  /** packages: names to upgrade (only these, and only if already installed); none = everything apt would upgrade. */
-  upgradeCommand: (packages) =>
-    packages && packages.length
-      ? `${APT_ENV}; apt-get install -y --only-upgrade ${DPKG_OPTS} ${packages.join(' ')} 2>&1`
-      : `${APT_ENV}; apt-get upgrade -y ${DPKG_OPTS} 2>&1`,
+  /** pm: 'dnf' (AlmaLinux, Rocky, RHEL 8+), 'yum' (CentOS 7), otherwise apt. */
+  refreshCommand: (pm) =>
+    pm === 'dnf' ? 'dnf -y makecache --refresh 2>&1' : pm === 'yum' ? 'yum clean expire-cache 2>&1; yum -y makecache 2>&1' : `${APT_ENV}; apt-get update 2>&1`,
+  /**
+   * packages: names to upgrade (only these, and only if already installed); none = everything.
+   * None of apt-get upgrade, dnf upgrade and yum upgrade replaces config files you have changed.
+   */
+  upgradeCommand: (packages, pm) => {
+    const some = packages && packages.length;
+    if (pm === 'dnf' || pm === 'yum') return some ? `${pm} -y upgrade ${packages.join(' ')} 2>&1` : `${pm} -y upgrade 2>&1`;
+    return some ? `${APT_ENV}; apt-get install -y --only-upgrade ${DPKG_OPTS} ${packages.join(' ')} 2>&1` : `${APT_ENV}; apt-get upgrade -y ${DPKG_OPTS} 2>&1`;
+  },
   // Detached so the command returns before the connection drops.
   rebootCommand: () => "nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 & echo 'Rebooting in 2 seconds. The app reconnects when you press Connect again.'",
 });

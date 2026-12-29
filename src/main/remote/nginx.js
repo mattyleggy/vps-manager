@@ -2,11 +2,48 @@
 const { q } = require('../ssh');
 const { check, port } = require('../validate');
 const { summarize } = require('./nginx-parse');
+const fixedPlatform = require('./platform').fixed;
 
 const AVAILABLE = '/etc/nginx/sites-available';
 const ENABLED = '/etc/nginx/sites-enabled';
 const CONFD = '/etc/nginx/conf.d';
 const BACKUPS = '/var/backups/vps-manager/nginx';
+const MAIN_CONF = '/etc/nginx/nginx.conf';
+
+// nginx as packaged for AlmaLinux / RHEL only reads conf.d. The app keeps sites in
+// sites-available and links them into sites-enabled, so the first time a site is enabled there
+// the include is added to nginx.conf, next to the conf.d one (a copy of nginx.conf is kept, and
+// put back if the test fails). Does nothing once nginx.conf includes sites-enabled.
+const ENSURE_INCLUDE = `conf=${MAIN_CONF}; confbak=
+mkdir -p ${ENABLED}
+if ! grep -Eqs '^[[:space:]]*include[[:space:]]+(/etc/nginx/)?sites-enabled/' "$conf"; then
+  if ! grep -Eqs '^[[:space:]]*include[[:space:]]+(/etc/nginx/)?conf\\.d/\\*\\.conf;' "$conf"; then
+    echo "$conf does not include ${ENABLED}, and has no conf.d include to add it next to. Add 'include ${ENABLED}/*;' inside its http {} block, then try again." >&2
+    exit 4
+  fi
+  mkdir -p ${BACKUPS}
+  confbak="${BACKUPS}/nginx.conf.$(date +%Y%m%d-%H%M%S)"
+  cp -a "$conf" "$confbak"
+  sed -i -E '0,/^([[:space:]]*)include[[:space:]]+(\\/etc\\/nginx\\/)?conf\\.d\\/\\*\\.conf;/s//&\\n\\1include \\/etc\\/nginx\\/sites-enabled\\/*;/' "$conf"
+fi`;
+const RESTORE_INCLUDE = 'if [ -n "$confbak" ]; then cp -a "$confbak" "$conf"; fi';
+
+// SELinux (on by default on AlmaLinux) stops nginx from connecting to an app on a local port
+// until this switch is on; without it every proxied site answers 502.
+const ALLOW_PROXY = `if command -v setsebool >/dev/null && [ "$(getenforce 2>/dev/null)" != Disabled ] && ! getsebool httpd_can_network_connect 2>/dev/null | grep -q 'on$'; then
+  setsebool -P httpd_can_network_connect 1
+fi`;
+const PROXIES = /\b(proxy|grpc|uwsgi|scgi|fastcgi)_pass\s+(?!unix:)/;
+
+// SELinux: let nginx read a folder outside /var/www (and PHP write to Laravel's storage).
+// semanage makes the label permanent; without it chcon labels what is there now.
+const selinuxLabel = (dir, type) => `d=${q(dir)}
+if command -v semanage >/dev/null; then
+  semanage fcontext -a -t ${type} "$d(/.*)?" 2>/dev/null || semanage fcontext -m -t ${type} "$d(/.*)?"
+  if [ -e "$d" ]; then restorecon -R "$d"; fi
+elif [ -e "$d" ]; then
+  chcon -R -t ${type} "$d"
+fi`;
 
 const LIST_SCRIPT = String.raw`
 import glob, json, os, re, subprocess
@@ -24,7 +61,7 @@ def cert_end(path):
     if path not in cache:
         try:
             o = subprocess.run(['openssl', 'x509', '-enddate', '-noout', '-in', path],
-                               capture_output=True, text=True, timeout=5).stdout.strip()
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=5).stdout.strip()
             cache[path] = o.split('=', 1)[1] if '=' in o else None
         except Exception:
             cache[path] = None
@@ -229,14 +266,14 @@ const WS_PORT_FROM = 3001;
 // Every port that is taken or spoken for: listening sockets, ports nginx configs already
 // forward to (an app that is down still owns its port), and ports published by any Docker
 // container, running or stopped.
-const USED_PORTS = `ss -ltnH 2>/dev/null | awk '{print $4}' | sed 's/.*://'
+const USED_PORTS = `(ss -ltnH 2>/dev/null || ss -ltn 2>/dev/null) | awk '{print $4}' | sed 's/.*://'
 grep -rhoE '(127\\.0\\.0\\.1|localhost|\\[::1\\]):[0-9]+' ${AVAILABLE} ${CONFD} 2>/dev/null | sed 's/.*://'
 if command -v docker >/dev/null; then
   docker ps -aq 2>/dev/null | xargs -r docker inspect --format '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostPort}} {{end}}{{end}}' 2>/dev/null
 fi
 true`;
 
-module.exports = (ssh) => {
+module.exports = (ssh, platform = fixedPlatform()) => {
   const api = {
     async list() {
       const data = await ssh.python(LIST_SCRIPT, { sudo: true });
@@ -248,27 +285,34 @@ module.exports = (ssh) => {
     async save({ name, kind, content }) {
       const f = filePath(name, kind);
       if (!String(content).trim()) throw new Error('Config is empty');
+      const os = await platform.info();
+      const rhel = os.family === 'rhel';
+      const allow = rhel && os.selinux && PROXIES.test(content);
       const script = `
 set -e
-f=${q(f)}; b=${q(BACKUPS)}; mkdir -p "$b"
+f=${q(f)}; b=${q(BACKUPS)}; mkdir -p "$b"${rhel ? ' "$(dirname "$f")"' : ''}
 bak="$b/${name}.$(date +%Y%m%d-%H%M%S)"
 existed=0
 if [ -f "$f" ]; then cp -a "$f" "$bak"; existed=1; fi
-cat > "$f"
+cat > "$f"${allow ? `\n${ALLOW_PROXY}` : ''}
 ${TEST_AND_RELOAD('if [ $existed = 1 ]; then cp -a "$bak" "$f"; else rm -f "$f"; fi')}`;
       await ssh.run(script, {
         sudo: true,
         input: content.replace(/\r\n/g, '\n'),
-        what: `Back up and write ${f}, test the nginx config, reload nginx (the old file is restored if the test fails)`,
+        what: `Back up and write ${f}, test the nginx config, reload nginx (the old file is restored if the test fails)${allow ? '. If SELinux does not yet let nginx connect to apps on local ports, that is switched on (httpd_can_network_connect)' : ''}`,
       });
     },
 
     async enable(name) {
       const f = filePath(name, 'site');
       const link = `${ENABLED}/${name}`;
-      await ssh.run(`set -e\nln -sfn ${q(f)} ${q(link)}\n${TEST_AND_RELOAD(`rm -f ${q(link)}`)}`, {
+      const rhel = (await platform.info()).family === 'rhel';
+      const script = rhel
+        ? `set -e\n${ENSURE_INCLUDE}\nln -sfn ${q(f)} ${q(link)}\n${TEST_AND_RELOAD(`rm -f ${q(link)}; ${RESTORE_INCLUDE}`)}`
+        : `set -e\nln -sfn ${q(f)} ${q(link)}\n${TEST_AND_RELOAD(`rm -f ${q(link)}`)}`;
+      await ssh.run(script, {
         sudo: true,
-        what: `Link ${name} into sites-enabled, test the nginx config, reload nginx (the link is removed again if the test fails)`,
+        what: `Link ${name} into sites-enabled, test the nginx config, reload nginx (the link is removed again if the test fails)${rhel ? `. If ${MAIN_CONF} does not read sites-enabled yet, "include ${ENABLED}/*;" is added to it first (a copy is kept in ${BACKUPS})` : ''}`,
       });
     },
 
@@ -341,11 +385,23 @@ ${TEST_AND_RELOAD(`mv "$bak" ${q(f)}; if [ $was = 1 ]; then ln -sfn ${q(f)} ${q(
       if (type === 'laravel-fpm') {
         // Laravel is served from its public/ folder; accept either the app folder or public/ itself.
         if (!/\/public$/.test(spec.root)) spec.root += '/public';
-        const sock = (await ssh.exec('ls -1 /run/php/php*-fpm.sock 2>/dev/null | sort -V | tail -n 1', { sudo: true, read: true })).stdout.trim();
-        if (!sock) throw new Error('PHP-FPM is not running on this server (no /run/php/php*-fpm.sock). Install it (for example: apt install php-fpm), or use the "Laravel (app on a port)" type for a Docker or Octane setup.');
+        // Ubuntu: /run/php/php8.3-fpm.sock. AlmaLinux / RHEL: /run/php-fpm/www.sock.
+        const sock = (await ssh.exec('ls -1 /run/php/php*-fpm.sock /run/php-fpm/*.sock 2>/dev/null | sort -V | tail -n 1', { sudo: true, read: true })).stdout.trim();
+        const { family, pm } = await platform.info();
+        const rhel = family === 'rhel';
+        if (!sock) throw new Error(`PHP-FPM is not running on this server (no ${rhel ? '/run/php-fpm/*.sock' : '/run/php/php*-fpm.sock'}). Install it (for example: ${rhel ? `${pm} install php-fpm, set "listen = /run/php-fpm/www.sock" in /etc/php-fpm.d/www.conf if it listens on a port, then systemctl enable php-fpm && systemctl start php-fpm` : 'apt install php-fpm'}), or use the "Laravel (app on a port)" type for a Docker or Octane setup.`);
         spec.fpmSocket = check('absPath', sock);
       }
       await api.save({ name, kind: 'site', content: template(spec) });
+      const os = await platform.info();
+      if (spec.root && os.family === 'rhel' && os.selinux && !/^\/(var\/www|usr\/share\/nginx)(\/|$)/.test(spec.root)) {
+        const fpm = type === 'laravel-fpm';
+        const dir = fpm ? spec.root.replace(/\/public$/, '') : spec.root;
+        await ssh.run(
+          `set -e\n${selinuxLabel(dir, 'httpd_sys_content_t')}${fpm ? `\n${selinuxLabel(`${dir}/storage`, 'httpd_sys_rw_content_t')}\n${selinuxLabel(`${dir}/bootstrap/cache`, 'httpd_sys_rw_content_t')}` : ''}`,
+          { sudo: true, what: `SELinux: let nginx read ${dir}${fpm ? ' and PHP write to its storage and bootstrap/cache folders' : ''} (labels it httpd_sys_content_t; without this the site answers 403)` }
+        );
+      }
       await api.enable(name);
       return { name, type, upstreamPort: spec.upstreamPort, wsPort: spec.wsPort, wsPath: spec.wsPath, appFolder: spec.appFolder, wsFolder: spec.wsFolder, root: spec.root };
     },
@@ -367,8 +423,15 @@ ${TEST_AND_RELOAD(`mv "$bak" ${q(f)}; if [ $was = 1 ]; then ln -sfn ${q(f)} ${q(
       return `set -e
 if ! command -v certbot >/dev/null; then
   echo "certbot not found - installing..."
-  apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot python3-certbot-nginx
+  if command -v apt-get >/dev/null; then
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot python3-certbot-nginx
+  else
+    # AlmaLinux / RHEL / CentOS: certbot comes from EPEL (CentOS 7 has the nginx plugin for python2)
+    pm=$(command -v dnf || command -v yum)
+    "$pm" install -y -q epel-release
+    "$pm" install -y -q certbot python3-certbot-nginx || "$pm" install -y -q certbot python2-certbot-nginx
+  fi
 fi
 certbot --nginx --non-interactive --agree-tos --redirect -m ${q(email)} ${list.map((d) => `-d ${q(d)}`).join(' ')}`;
     },

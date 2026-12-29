@@ -214,12 +214,12 @@ export function render(root, ctx) {
       ),
       button('Reload nginx', (b) => act(b, () => api('nginx:reload'), 'nginx reloaded')),
       button('Refresh', ctx.refresh),
-      button('Launch from GitHub', (b) => act(b, () => launchModal(ctx))),
+      !ctx.conn.basic && button('Launch from GitHub', (b) => act(b, () => launchModal(ctx))),
       button('New site', () => newSite(ctx), 'primary')
     )
   );
   load(root, async () => {
-    const [data, sys, settings, dep] = await Promise.all([api('nginx:list'), api('system:info').catch(() => ({ ips: [] })), api('settings:get'), api('deploy:status').catch(() => null)]);
+    const [data, sys, settings, dep] = await Promise.all([api('nginx:list'), api('system:info').catch(() => ({ ips: [] })), api('settings:get'), ctx.conn.basic ? null : api('deploy:status').catch(() => null)]);
     // The deploy project behind a site: the one whose port the site forwards to, or whose folder it serves.
     const projects = (dep && dep.installed && dep.config && dep.config.projects) || [];
     const projectOf = (site) =>
@@ -280,8 +280,9 @@ export function render(root, ctx) {
           { class: 'actions' },
           button('Edit', () => editSite(site, ctx), 'small'),
           button('Traffic', () => ctx.go('traffic', false, { name: site.name, kind: site.kind }), 'small'),
-          (settings.vultr.hasKey || settings.vultr.fromEnv) && sm.domains.length > 0 && button('Point DNS here', (b) => act(b, () => pointHere(sm.domains, ctx)), 'small'),
-          !project &&
+          !ctx.conn.basic && (settings.vultr.hasKey || settings.vultr.fromEnv) && sm.domains.length > 0 && button('Point DNS here', (b) => act(b, () => pointHere(sm.domains, ctx)), 'small'),
+          !ctx.conn.basic &&
+            !project &&
             site.name !== 'deploy-agent' &&
             button('Auto-deploy', (b) => act(b, () => autoDeploy(site, ctx)), 'small'),
           needsHook &&

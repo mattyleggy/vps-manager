@@ -10,6 +10,7 @@
 
 const { check } = require('../validate');
 const { q } = require('../ssh');
+const fixedPlatform = require('./platform').fixed;
 
 // A folder of its own: Ubuntu's /etc/logrotate.d/nginx rotates /var/log/nginx/*.log daily, and
 // logrotate rejects a file that two configs both match, so per-site logs (with their own size
@@ -36,9 +37,10 @@ function intIn(v, { min, max, default: d }, label) {
 /**
  * logrotate config for a site log: rotate once it passes maxSizeMb (checked hourly by the cron
  * entry, and by the daily logrotate run), keep `keep` old copies (0 = just empty it), then have
- * nginx reopen its log files.
+ * nginx reopen its log files. owner: who new log files belong to, as the distribution's own nginx
+ * logrotate entry has it ("www-data adm" on Ubuntu, "nginx root" on AlmaLinux / RHEL).
  */
-function rotateConfig(path, { maxSizeMb, keep }) {
+function rotateConfig(path, { maxSizeMb, keep, owner = 'www-data adm' }) {
   return `# Written by VPS Manager: keeps ${path} under about ${maxSizeMb} MB.
 ${path} {
     size ${maxSizeMb}M
@@ -47,7 +49,7 @@ ${path} {
     notifempty
     compress
     delaycompress
-    create 0640 www-data adm
+    create 0640 ${owner}
     sharedscripts
     postrotate
         if [ -s /run/nginx.pid ]; then kill -USR1 "$(cat /run/nginx.pid)"; fi
@@ -324,7 +326,7 @@ function addSiteLog(content, name) {
   return out.join('\n');
 }
 
-module.exports = (ssh, nginx) => {
+module.exports = (ssh, nginx, platform = fixedPlatform()) => {
   async function findSite(name, kind) {
     const site = ((await nginx.list()).sites || []).find((s) => s.name === name && s.kind === kind);
     if (!site) throw new Error(`No ${kind === 'conf.d' ? 'conf.d' : 'site'} config named "${name}"`);
@@ -396,10 +398,24 @@ module.exports = (ssh, nginx) => {
       const hasIt = site.content.includes(`access_log ${path}`);
       const content = hasIt ? null : addSiteLog(site.content, name); // throws if every block logs elsewhere
       await ssh.run(`mkdir -p ${q(LOG_DIR)} && chown root:adm ${q(LOG_DIR)} && chmod 755 ${q(LOG_DIR)}`, { sudo: true, what: `Create the folder for per-site logs, ${LOG_DIR}` });
-      await ssh.writeFile(rotatePath(name), rotateConfig(path, limit), {
+      const rhel = (await platform.info()).family === 'rhel';
+      await ssh.writeFile(rotatePath(name), rotateConfig(path, { ...limit, owner: rhel ? 'nginx root' : undefined }), {
         what: `Write ${rotatePath(name)}: rotate ${path} once it passes ${limit.maxSizeMb} MB, keeping ${limit.keep ? `${limit.keep} old compressed cop${limit.keep === 1 ? 'y' : 'ies'}` : 'no old copies'}`,
       });
-      await ssh.writeFile(cronPath(name), cronLine(name), { what: `Write ${cronPath(name)}: check the log's size every hour` });
+      if (rhel) {
+        // AlmaLinux runs its daily jobs from systemd timers and may have no cron at all.
+        await ssh.run(
+          `set -e
+if ! command -v crond >/dev/null; then "$(command -v dnf || command -v yum)" install -y -q cronie; fi
+systemctl enable crond >/dev/null 2>&1 || true
+systemctl start crond >/dev/null 2>&1 || true
+umask 022
+cat > ${q(cronPath(name))}`,
+          { sudo: true, input: cronLine(name), what: `Write ${cronPath(name)}: check the log's size every hour (cron, the cronie package, is installed and started first if the server has none)` }
+        );
+      } else {
+        await ssh.writeFile(cronPath(name), cronLine(name), { what: `Write ${cronPath(name)}: check the log's size every hour` });
+      }
       if (content) await nginx.save({ name, kind, content });
       return { name, path, ...limit, added: !!content };
     },

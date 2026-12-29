@@ -21,7 +21,7 @@ import json, os, re, subprocess
 
 def sh(c):
     try:
-        return subprocess.run(c, shell=True, capture_output=True, text=True, timeout=10).stdout.strip()
+        return subprocess.run(c, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10).stdout.strip()
     except Exception:
         return ''
 
@@ -104,7 +104,7 @@ function cleanProject(input) {
 
 const reservedPorts = (projects) => projects.map((x) => x.app_port).filter((n) => n != null);
 
-module.exports = (ssh, nginx, github) => {
+module.exports = (ssh, nginx, github, address) => {
   async function readConfig() {
     const r = await ssh.exec(`cat ${q(CONFIG)}`, { sudo: true, read: true });
     if (r.code !== 0) throw new Error('The deploy agent is not installed yet');
@@ -209,7 +209,8 @@ cat ${q(key + '.pub')}`,
    * URL when it was switched, else null.
    */
   async function sshRemote(p) {
-    const git = `git -c safe.directory='*' -C ${q(p.path)}`;
+    // "cd" rather than "git -C": CentOS 7's git (1.8.3) has no -C.
+    const git = `cd ${q(p.path)} && git -c safe.directory='*'`;
     const r = await ssh.exec(`[ -e ${q(p.path + '/.git')} ] && ${git} config --get remote.origin.url`, { sudo: true, read: true });
     const url = r.code === 0 ? r.stdout.trim() : '';
     const m = /^https?:\/\/(?:[^@/]+@)?(?:www\.)?github\.com\/([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(url);
@@ -230,9 +231,11 @@ cat ${q(key + '.pub')}`,
       s.localVersion = localVersion();
       if (s.config) {
         const c = s.config;
-        s.webhookUrl = c.public_host
-          ? `${s.https ? 'https' : 'http'}://${c.public_host}/hooks/github`
-          : `http://${ssh.info.host}:${c.port}/hooks/github`;
+        // Without a hostname GitHub calls the server's port directly: its own public IP, which is
+        // not the SSH address when SSH reaches it through a forwarded port elsewhere.
+        s.address = c.public_host || !address ? null : await address.info().catch(() => null);
+        const ip = (s.address && s.address.ip) || ssh.info.host;
+        s.webhookUrl = c.public_host ? `${s.https ? 'https' : 'http'}://${c.public_host}/hooks/github` : `http://${ip}:${c.port}/hooks/github`;
       }
       return s;
     },
@@ -276,11 +279,18 @@ cat ${q(key + '.pub')}`,
         }
         await nginx.enable(NGINX_SITE);
       } else {
-        log(`Opening port ${p} in ufw (if ufw is active)...\n`);
-        await ssh.run(`if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then ufw allow ${p}/tcp; fi`, {
-          sudo: true,
-          what: `Open port ${p} to the internet in the ufw firewall (only if ufw is active)`,
-        });
+        log(`Opening port ${p} in the server's firewall (if ufw or firewalld is active)...\n`);
+        await ssh.run(
+          `if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+  ufw allow ${p}/tcp
+elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+  firewall-cmd --permanent --add-port=${p}/tcp && firewall-cmd --reload
+fi`,
+          {
+            sudo: true,
+            what: `Open port ${p} to the internet in the server's firewall (ufw, or firewalld on AlmaLinux; only if it is active)`,
+          }
+        );
         await ssh.exec(`[ -e /etc/nginx/sites-available/${NGINX_SITE} ] && rm -f /etc/nginx/sites-enabled/${NGINX_SITE} && nginx -t && systemctl reload nginx`, {
           sudo: true,
           what: 'Disable the agent\'s nginx site if one exists (not needed without a hostname)',
@@ -366,7 +376,14 @@ k=${SERVER_KEY}
 mkdir -p /root/.ssh && chmod 700 /root/.ssh
 [ -f "$k" ] || ssh-keygen -q -t ed25519 -N '' -C "deploy@$(hostname)" -f "$k"
 if ! grep -qs 'vps-manager: github deploy key' /root/.ssh/config; then
-  printf '\\n# vps-manager: github deploy key\\nHost github.com\\n    IdentityFile %s\\n    IdentitiesOnly yes\\n    StrictHostKeyChecking accept-new\\n' "$k" >> /root/.ssh/config
+  strict='    StrictHostKeyChecking accept-new\\n'
+  if ! ssh -G -o StrictHostKeyChecking=accept-new github.com >/dev/null 2>&1; then
+    # OpenSSH before 7.6 (CentOS 7) does not know accept-new, and refuses a config that names it:
+    # record github.com's host key once instead.
+    strict=
+    ssh-keygen -F github.com -f /root/.ssh/known_hosts >/dev/null 2>&1 || ssh-keyscan -T 10 -t rsa,ecdsa,ed25519 github.com >> /root/.ssh/known_hosts 2>/dev/null || true
+  fi
+  printf '\\n# vps-manager: github deploy key\\nHost github.com\\n    IdentityFile %s\\n    IdentitiesOnly yes\\n%b' "$k" "$strict" >> /root/.ssh/config
   chmod 600 /root/.ssh/config
 fi
 cat "$k.pub"`,

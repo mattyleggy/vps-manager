@@ -6,7 +6,7 @@
 //   - deploy-agent deploys (push or "Deploy now"): every command the agent runs carries
 //     DEPLOY_PROJECT in its environment, so they are found whatever the deploy command is.
 //   - anything started by hand or by another tool: docker builds, compose up/pull, image pulls,
-//     git clone/pull, certbot, apt/dpkg, incoming scp/rsync - recognised by their command line.
+//     git clone/pull, certbot, apt/dpkg or dnf/rpm, incoming scp/rsync - recognised by their command line.
 //   - containers that are still coming up: restarting, health "starting", or up for under a minute.
 
 const LOGS = '/var/log/deploy-agent';
@@ -15,7 +15,7 @@ const SCRIPT = String.raw`
 import json, os, re, subprocess, time
 
 LOGS = '${LOGS}'
-INTERESTING = re.compile(r'(^|/)(docker|docker-compose|docker-buildx|git|certbot|apt|apt-get|dpkg|unattended-upgrade|scp|rsync|python3?)$')
+INTERESTING = re.compile(r'(^|/)(docker|docker-compose|docker-buildx|git|certbot|apt|apt-get|dpkg|unattended-upgrade|dnf|dnf5|yum|rpm|dnf-automatic|scp|rsync|python3?)$')
 ticks = os.sysconf('SC_CLK_TCK')
 uptime = float(open('/proc/uptime').read().split()[0])
 now = time.time()
@@ -88,7 +88,7 @@ for name in names:
 
 containers = []
 try:
-    r = subprocess.run(['docker', 'ps', '-a', '--format', '{{json .}}'], capture_output=True, text=True, timeout=8)
+    r = subprocess.run(['docker', 'ps', '-a', '--format', '{{json .}}'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=8)
     for line in r.stdout.splitlines():
         if line.startswith('{'):
             c = json.loads(line)
@@ -129,6 +129,9 @@ const RULES = [
   // Not "unattended-upgrade-shutdown --wait-for-signal": that one idles for as long as the server is up.
   [/\bunattended-upgrade(\s|$)/, 'apt', 'System updates'],
   [/(^|\/)(apt|apt-get) .*\b(install|upgrade|dist-upgrade|full-upgrade|remove|purge|update)\b|(^|\/)dpkg\b/, 'apt', 'System packages'],
+  // AlmaLinux / RHEL. A subcommand, not an option: "dnf check-update" and "repoquery --upgrades" only read.
+  [/(^|\/)dnf-automatic\b/, 'apt', 'System updates'],
+  [/(^|\/)(dnf5?|yum)\s(.*\s)?(install|upgrade|update|reinstall|downgrade|distro-sync|remove|erase|autoremove|makecache)(\s|$)|(^|\/)rpm\s+(-[ivhUFe]+|--(install|upgrade|erase))(\s|$)/, 'apt', 'System packages'],
   [/(^|\/)scp\b.*\s-t\b|(^|\/)rsync .*--server\b/, 'upload', 'File upload'],
 ];
 

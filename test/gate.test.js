@@ -128,3 +128,26 @@ test('non-SSH steps (external) are planned, shown and only run once approved', a
   await assert.rejects(ops.run(op3, () => ssh.external({ ...step, display: 'POST /repos/other/repo/keys' }, () => ++calls)), /changed between/);
   assert.strictEqual(calls, 1);
 });
+
+test('a plan reviewed on one connection is not applied after switching to another server', async () => {
+  const { ssh, ran } = fakeSsh();
+  const op = newOp();
+  const action = async () => {
+    await ssh.run('systemctl restart nginx', { sudo: true });
+    await ssh.external({ what: 'Call an API', display: 'POST /x', via: 'api.example' }, async () => 'sent');
+  };
+  await ops.run(op, action);
+  op.session = ssh.session;
+  ssh.session++; // what a new connection (another server) does
+  op.mode = 'apply';
+  await assert.rejects(ops.run(op, action), /switched server/);
+  assert.deepStrictEqual(ran, []);
+
+  // External (API) steps are guarded the same way.
+  const op2 = newOp();
+  const external = () => ssh.external({ what: 'Call an API', display: 'POST /x', via: 'api.example' }, async () => 'sent');
+  await ops.run(op2, external);
+  op2.session = ssh.session - 1;
+  op2.mode = 'apply';
+  await assert.rejects(ops.run(op2, external), /switched server/);
+});

@@ -173,8 +173,12 @@ const toBottom = () => (els.body.scrollTop = els.body.scrollHeight);
 function paint(item) {
   const pinned = els.body.scrollTop + els.body.clientHeight >= els.body.scrollHeight - 80;
   const el = renderItem(item);
-  if (item.el && item.el.isConnected) item.el.replaceWith(el);
-  else els.list.append(el);
+  if (item.el && item.el.isConnected) {
+    // A repaint swaps in a new element, which would replay the entrance animation: only the
+    // first paint of a message should rise in, not every word typed into it.
+    el.style.animation = 'none';
+    item.el.replaceWith(el);
+  } else els.list.append(el);
   item.el = el;
   if (item.logEl) item.logEl.scrollTop = item.logEl.scrollHeight;
   if (pinned) toBottom();
@@ -458,6 +462,14 @@ export function review(plan) {
 }
 
 function onEvent(ev) {
+  // The app switched to another server: this conversation was about the last one (it stays in the saved chats).
+  if (ev.type === 'reset') {
+    state.chatId = null;
+    state.busy = false;
+    showTranscript([]);
+    closeHistory();
+    return;
+  }
   if (ev.type === 'text') {
     const cur = lastOpenAssistant();
     if (cur) cur.text += ev.delta;

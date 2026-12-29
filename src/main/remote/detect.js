@@ -23,9 +23,9 @@ IN = json.loads(${JSON.stringify(JSON.stringify(input))})
 COMPOSE_FILES = ${JSON.stringify(COMPOSE_FILES)}
 GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0='*')
 
-def sh(args):
+def sh(args, cwd=None):
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=10, env=GIT_ENV)
+        r = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10, env=GIT_ENV)
         return r.stdout.strip() if r.returncode == 0 else ''
     except Exception:
         return ''
@@ -126,9 +126,9 @@ for f in found:
     root = git_root(p) if f['exists'] else None
     f['gitRoot'] = root
     if root:
-        f['remote'] = sh(['git', '-C', root, 'config', '--get', 'remote.origin.url'])
-        f['branch'] = sh(['git', '-C', root, 'symbolic-ref', '--short', '-q', 'HEAD']) or None
-        f['dirty'] = bool(sh(['git', '-C', root, 'status', '--porcelain', '--untracked-files=no']))
+        f['remote'] = sh(['git', 'config', '--get', 'remote.origin.url'], root)
+        f['branch'] = sh(['git', 'symbolic-ref', '--short', '-q', 'HEAD'], root) or None
+        f['dirty'] = bool(sh(['git', 'status', '--porcelain', '--untracked-files=no'], root))
         f['compose'] = [n for n in COMPOSE_FILES if os.path.isfile(os.path.join(root, n))]
         f['artisan'] = os.path.isfile(os.path.join(root, 'artisan'))
         f['packageJson'] = os.path.isfile(os.path.join(root, 'package.json'))

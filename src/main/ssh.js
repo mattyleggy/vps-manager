@@ -42,6 +42,15 @@ class Ssh extends EventEmitter {
     super();
     this.client = null;
     this.info = null;
+    // Counts connections made; a reviewed plan records it and only applies on the same one.
+    this.session = 0;
+  }
+
+  /** Refuse to apply a plan that was drawn up over an earlier connection (perhaps to another server). */
+  checkSession(op) {
+    if (op.session !== undefined && op.session !== this.session) {
+      throw new Error('The connection changed (or switched server) after this was reviewed, so nothing more was run. Start the action again to review it on this server.');
+    }
   }
 
   get connected() {
@@ -105,6 +114,7 @@ class Ssh extends EventEmitter {
 
       client.on('ready', () => {
         settled = true;
+        this.session++;
         this.client = client;
         this.info = { host: opts.host, port: opts.port, username: opts.username, isRoot: opts.username === 'root', fingerprint };
         resolve(this.info);
@@ -162,6 +172,11 @@ class Ssh extends EventEmitter {
       if (op.mode === 'plan') {
         op.steps.push(step);
         return Promise.resolve({ code: 0, stdout: '', stderr: '' });
+      }
+      try {
+        this.checkSession(op);
+      } catch (e) {
+        return Promise.reject(e);
       }
       const approved = op.steps[op.next++];
       if (!approved || approved.cmd !== step.cmd || approved.input !== step.input || approved.asRoot !== step.asRoot || approved.via) {
@@ -248,7 +263,16 @@ class Ssh extends EventEmitter {
 
   /** Run a python3 script on the server (sent over stdin) and parse its JSON output. */
   async python(script, opts = {}) {
-    const out = await this.run('python3 -', { ...opts, read: true, input: script, timeout: opts.timeout || 60000 });
+    let out;
+    try {
+      out = await this.run('python3 -', { ...opts, read: true, input: script, timeout: opts.timeout || 60000 });
+    } catch (e) {
+      // Ubuntu and AlmaLinux come with python3; CentOS 7 does not.
+      if (e.code === 127 || /python3: (command )?not found/.test(e.message)) {
+        throw new Error('python3 is not installed on this server, and the app reads the server with it. Install it (CentOS 7: "yum install -y python3"; Ubuntu: "apt install python3") in the terminal panel, then refresh.');
+      }
+      throw e;
+    }
     return JSON.parse(out);
   }
 
@@ -265,6 +289,7 @@ class Ssh extends EventEmitter {
       op.steps.push(step);
       return undefined;
     }
+    this.checkSession(op);
     const approved = op.steps[op.next++];
     if (!approved || approved.cmd !== step.cmd || approved.via !== step.via) {
       throw new Error('The plan changed between the review and the run, so the remaining steps were not run. Start the action again to review an updated plan.');

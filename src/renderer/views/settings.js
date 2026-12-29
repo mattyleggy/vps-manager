@@ -1,33 +1,72 @@
 import { h, api, act, button, badge, confirm, field, input, select, pageHead, load, toast } from '../ui.js';
+import { connectTo } from '../servers.js';
 
-async function connect(ctx, acceptFingerprint) {
-  try {
-    await api('conn:connect', { acceptFingerprint });
-    toast('Connected', 'ok');
-  } catch (e) {
-    if (!e.hostKey) throw e;
-    // First connection (or the server's key changed): the user must approve the fingerprint
-    // before any credentials are offered to that host.
-    const changed = e.hostKey.kind === 'changed';
-    const ok = await confirm(
-      changed ? 'WARNING: server host key has changed' : 'Trust this server?',
-      changed
-        ? `The server presented a different key than last time.\n\nPreviously trusted: ${e.hostKey.known}\nPresented now:      ${e.hostKey.fingerprint}\n\nThis is expected if you rebuilt or reinstalled the VPS. If you did not, someone may be intercepting the connection — do not continue.`
-        : `First connection to this server. Its host key fingerprint is:\n\n${e.hostKey.fingerprint}\n\nYou can compare it with the output of this command in the Vultr web console:\nssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`,
-      { okLabel: changed ? 'Trust new key' : 'Trust & connect', danger: changed }
+const target = (x) => `${x.username || 'root'}@${x.host}${Number(x.port) && Number(x.port) !== 22 ? `:${x.port}` : ''}`;
+
+/** The saved servers: which one is active, and switching, editing or removing each. */
+function serverList(s, ctx, editingId) {
+  const saved = s.servers.filter((x) => x.host);
+  const rows = saved.map((x) => {
+    const isActive = x.id === s.activeServer;
+    const online = isActive && ctx.conn.connected;
+    return h(
+      'div',
+      { class: `server-row ${x.id === editingId ? 'editing' : ''}` },
+      h('span', { class: `dot ${online ? 'ok' : ''}` }),
+      h('div', { class: 'server-row-text' }, h('div', { class: 'server-row-name' }, x.label), h('div', { class: 'muted mono' }, target(x))),
+      online ? badge('Connected', 'ok') : isActive ? badge('Active') : null,
+      h('span', { class: 'spacer' }),
+      !online && button(isActive ? 'Connect' : 'Switch to', (b) => act(b, () => connectTo(isActive ? null : x.id)), 'small'),
+      x.id !== editingId && button('Edit', () => ctx.go('settings', false, { server: x.id }), 'small ghost'),
+      button(
+        'Duplicate',
+        (b) =>
+          act(b, () => api('servers:clone', { id: x.id }), `Copied ${x.label}: change the address and save`).then((copy) => copy && ctx.go('settings', false, { server: copy.id })),
+        'small ghost'
+      ),
+      button(
+        'Remove',
+        async (b) => {
+          const ok = await confirm(`Remove ${x.label}?`, `${target(x)} is removed from this app, with its saved passphrase/password.${isActive && ctx.conn.connected ? ' The app disconnects from it now.' : ''} Nothing on the server changes.`, { okLabel: 'Remove', danger: true });
+          if (ok) act(b, () => api('servers:remove', { id: x.id }), 'Server removed').then(() => ctx.go('settings', false, {}));
+        },
+        'small ghost'
+      )
     );
-    if (ok) await connect(ctx, e.hostKey.fingerprint);
-  }
+  });
+  return h(
+    'div',
+    { class: 'card' },
+    h('div', { class: 'section-head' }, h('h2', null, 'Servers'), h('span', { class: 'spacer' }), button('Add server', () => ctx.go('settings', false, { server: 'new' }), 'small')),
+    rows.length ? h('div', { class: 'server-rows' }, rows) : h('div', { class: 'muted' }, 'No servers yet. Fill in the connection below to add your first.'),
+    rows.length > 1 && h('div', { class: 'hint muted section' }, 'The app is connected to one server at a time. Switch from here or from the server pill in the top bar.')
+  );
 }
 
 export function render(root, ctx) {
   root.append(pageHead('Settings'));
   load(root, async () => {
     const s = await api('settings:get');
-    const c = s.connection;
+    // Which server the connection form edits: a new one, the one picked under Servers, or the active one.
+    const isNew = ctx.params.server === 'new';
+    const c = isNew ? { id: null, name: '', host: '', port: 22, username: 'root', authType: 'key', keyPath: s.connection.keyPath, hasSecret: false } : s.servers.find((x) => x.id === ctx.params.server) || s.connection;
+    const isActive = !isNew && c.id === s.activeServer;
+    const name = input({ value: c.name || '', placeholder: 'Production, Staging, client-a…' });
     const host = input({ value: c.host, placeholder: '203.0.113.10 or server.example.com' });
     const port = input({ value: String(c.port || 22) });
     const user = input({ value: c.username || 'root' });
+    const publicIp = input({ value: c.publicIp || '', placeholder: isActive && ctx.conn.connected ? 'Working it out…' : 'Worked out once connected' });
+    const publicIpHint = h('span', null, 'Where GitHub webhooks and DNS records point. Leave blank to use the address the server itself reports; set it when SSH reaches the server through another address or a forwarded port.');
+    // Show what was detected for the connected server, as the placeholder.
+    if (isActive && ctx.conn.connected) {
+      api('server:address')
+        .then((a) => {
+          const detected = a.source === 'settings' ? null : a.ip;
+          publicIp.placeholder = detected ? `${detected} (detected)` : 'Could not be detected: enter it';
+        })
+        .catch(() => (publicIp.placeholder = ''));
+    }
+    const profile = select([['auto', 'Automatic: everything on Ubuntu, basic on AlmaLinux and CentOS'], ['full', 'Everything'], ['basic', 'Basic: no GitHub deploys, auto-deploy or Vultr']], c.profile || 'auto');
     const auth = select([['key', 'Private key file'], ['agent', 'Windows OpenSSH agent'], ['password', 'Password']], c.authType || 'key');
     const keyPath = input({ value: c.keyPath || '', placeholder: 'C:\\Users\\you\\.ssh\\id_ed25519' });
     const secret = h('input', { type: 'password', autocomplete: 'off', placeholder: c.hasSecret ? '(saved — leave blank to keep)' : '' });
@@ -45,17 +84,21 @@ export function render(root, ctx) {
     auth.addEventListener('change', sync);
     sync();
 
-    const saveConn = () => {
-      const patch = { host: host.value.trim(), port: port.value.trim() || 22, username: user.value.trim() || 'root', authType: auth.value, keyPath: keyPath.value.trim() };
-      if (secret.value) patch.secret = secret.value;
-      return api('settings:save', { connection: patch });
+    /** Save the form; resolves the server's id (a new server is added to the list). */
+    const saveConn = async () => {
+      const fields = { name: name.value.trim(), publicIp: publicIp.value.trim(), host: host.value.trim(), port: port.value.trim() || 22, username: user.value.trim() || 'root', authType: auth.value, keyPath: keyPath.value.trim(), profile: profile.value };
+      if (!fields.host) throw new Error('Enter the server address first');
+      if (secret.value) fields.secret = secret.value;
+      if (isNew) return (await api('servers:add', fields)).id;
+      await api('settings:save', { connection: { ...fields, id: c.id } });
+      return c.id;
     };
-
     const email = input({ value: s.certEmail || '', placeholder: 'you@example.com' });
     const ghToken = h('input', { type: 'password', autocomplete: 'off', placeholder: s.github.hasToken ? '(saved — leave blank to keep)' : 'github_pat_…' });
     const vultrKey = h('input', { type: 'password', autocomplete: 'off', placeholder: s.vultr.hasKey ? '(saved — leave blank to keep)' : 'Vultr API key' });
     const aiKey = h('input', { type: 'password', autocomplete: 'off', placeholder: s.ai.hasKey ? '(saved — leave blank to keep)' : 'sk-ant-…' });
-    const known = s.hostKeys[`${c.host}:${c.port || 22}`];
+    const known = !isNew && s.hostKeys[`${c.host}:${c.port || 22}`];
+    const label = isNew ? 'New server' : c.label;
 
     // App behaviour on this PC: each box saves as soon as it's ticked.
     const flag = (key, label, hint) => {
@@ -73,11 +116,20 @@ export function render(root, ctx) {
     sync2();
 
     return [
+      serverList(s, ctx, isNew ? null : c.id),
       h(
         'div',
-        { class: 'card' },
-        h('div', { class: 'section-head' }, h('h2', null, 'Server connection'), ctx.conn.connected ? badge(`Connected as ${ctx.conn.username}`, 'ok') : badge('Not connected')),
-        h('div', { class: 'field-row' }, field('Server address', host, 'Your Vultr VPS IP or hostname.'), field('SSH port', port), field('User', user, 'root, or a user with passwordless sudo.')),
+        { class: 'card section' },
+        h(
+          'div',
+          { class: 'section-head' },
+          h('h2', null, isNew ? 'Add a server' : `Connection: ${label}`),
+          isActive && ctx.conn.connected ? badge(`Connected as ${ctx.conn.username}`, 'ok') : isActive ? badge('Not connected') : !isNew && badge('Not active')
+        ),
+        field('Name', name, 'Optional. Shown in the top bar instead of the address, so servers are easy to tell apart.'),
+        h('div', { class: 'field-row' }, field('Server address', host, 'Your VPS IP or hostname.'), field('SSH port', port), field('User', user, 'root, or a user with passwordless sudo.')),
+        field('Public IP (optional)', publicIp, publicIpHint),
+        field('What to show', profile, 'A basic server keeps the assistant, Files, Docker, nginx sites and the server’s own health, and leaves out Deployments, Auto-deploy, DNS, the Vultr instance and Launch from GitHub (and the assistant’s tools for them).'),
         field('Authentication', auth),
         keyField,
         secretField,
@@ -85,17 +137,25 @@ export function render(root, ctx) {
           'div',
           { class: 'row' },
           button(
-            ctx.conn.connected ? 'Save & reconnect' : 'Save & connect',
+            isActive && ctx.conn.connected ? 'Save & reconnect' : isActive || isNew ? 'Save & connect' : 'Save & switch to it',
             (b) =>
               act(b, async () => {
-                await saveConn();
-                await connect(ctx);
+                const id = await saveConn();
+                let ok = false;
+                try {
+                  ok = await connectTo(isActive ? null : id);
+                } finally {
+                  // A new server is saved even if connecting fails: show it as saved, so it isn't added twice.
+                  if (isNew && !ok) ctx.go('settings', false, { server: id });
+                }
               }),
             'primary'
           ),
-          ctx.conn.connected && button('Disconnect', () => api('conn:disconnect')),
-          c.hasSecret && button('Forget saved passphrase/password', (b) => act(b, () => api('settings:save', { connection: { secret: '' } }), 'Removed').then(ctx.refresh), 'ghost'),
-          known && button('Forget trusted host key', (b) => act(b, () => api('conn:forgetHostKey'), 'Host key forgotten').then(ctx.refresh), 'ghost')
+          !isActive && button('Save', (b) => act(b, saveConn, 'Saved').then((id) => id && ctx.go('settings', false, { server: id }))),
+          isActive && ctx.conn.connected && button('Disconnect', () => api('conn:disconnect')),
+          isNew && button('Cancel', () => ctx.go('settings', false, {}), 'ghost'),
+          c.hasSecret && button('Forget saved passphrase/password', (b) => act(b, () => api('settings:save', { connection: { id: c.id, secret: '' } }), 'Removed').then(ctx.refresh), 'ghost'),
+          known && button('Forget trusted host key', (b) => act(b, () => api('conn:forgetHostKey', { id: c.id }), 'Host key forgotten').then(ctx.refresh), 'ghost')
         ),
         known && h('div', { class: 'hint muted mono section' }, `Trusted host key: ${known}`)
       ),

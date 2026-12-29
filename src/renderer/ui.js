@@ -40,6 +40,7 @@ const ICONS = {
   terminal: 'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM7 9l3 3-3 3M12 15h5',
   repos: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
   patches: 'M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5zM9 12l2 2 4-4',
+  files: 'M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   file: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M9 13h6M9 17h4',
   traffic: 'M4 20V10M9 20V4M14 20v-7M19 20V8',
   send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
@@ -144,6 +145,12 @@ export function confirm(title, message, { okLabel = 'Confirm', danger = false } 
  * Review dialog shown before anything is changed on the server: what will happen, and the
  * exact commands. Resolves true only if the user presses Run; Cancel/Escape resolve false.
  */
+const openReviews = new Set();
+/** Close every open review dialog as declined (the app switched server, so those plans no longer apply). */
+export function closeReviews() {
+  for (const close of [...openReviews]) close();
+}
+
 export function reviewModal(plan) {
   return new Promise((resolve) => {
     let approved = false;
@@ -158,10 +165,13 @@ export function reviewModal(plan) {
           h('details', null, h('summary', null, `Show the content sent to this command (${s.input.split('\n').length} lines)`), h('pre', { class: 'output' }, s.input))
       )
     );
-    modal({
+    const closeModal = modal({
       title: plan.title,
       wide: true,
-      onClose: () => resolve(approved),
+      onClose: () => {
+        openReviews.delete(closeModal);
+        resolve(approved);
+      },
       body: [
         plan.detail && h('div', { class: plan.danger ? 'warn-box' : 'info-box' }, plan.detail),
         h('div', { class: 'field muted' }, `Nothing has been changed yet. Pressing Run executes ${n === 1 ? 'this step' : `these ${n} steps, in order`}. Commands run on ${plan.target} unless a step is marked otherwise:`),
@@ -172,6 +182,7 @@ export function reviewModal(plan) {
         button(n === 1 ? 'Run command' : `Run ${n} commands`, () => ((approved = true), close()), plan.danger ? 'danger' : 'primary'),
       ],
     });
+    openReviews.add(closeModal);
   });
 }
 

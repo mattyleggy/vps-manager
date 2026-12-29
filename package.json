@@ -1,7 +1,7 @@
 {
   "name": "vps-manager",
   "version": "0.1.0",
-  "description": "Desktop control panel for a single Ubuntu VPS: nginx sites, Docker, and GitHub auto-deploys over SSH.",
+  "description": "Desktop control panel for an Ubuntu, AlmaLinux or CentOS 7 VPS: nginx sites, Docker, and GitHub auto-deploys over SSH.",
   "main": "src/main/main.js",
   "private": true,
   "scripts": {

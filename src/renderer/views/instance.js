@@ -300,7 +300,7 @@ function usageSection(ctx) {
           h(
             'div',
             { class: 'card history-setup' },
-            h('div', null, h('b', null, 'No usage history is being recorded on this server. '), 'Ubuntu’s sysstat package can keep a sample every 2 minutes (about a month of files in /var/log/sysstat, a few MB). Until then, switch to Live to watch the server now.'),
+            h('div', null, h('b', null, 'No usage history is being recorded on this server. '), 'The sysstat package can keep a sample every 2 minutes (about a month of small files on the server, a few MB). Until then, switch to Live to watch the server now.'),
             enableButton(r.installed ? 'Turn on history' : 'Install sysstat and keep history')
           )
         );
@@ -522,7 +522,7 @@ function vultrSections(r, ctx) {
               'This group has no rules.'
             ),
           ]
-        : h('div', { class: 'card muted' }, 'No Vultr firewall group is attached; only the firewall on the server itself (ufw) applies.')
+        : h('div', { class: 'card muted' }, 'No Vultr firewall group is attached; only the firewall on the server itself (ufw, or firewalld on AlmaLinux) applies.')
     )
   );
 

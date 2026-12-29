@@ -36,7 +36,7 @@ export function render(root, ctx) {
         'small'
       );
     return [
-      s.rebootRequired && h('div', { class: 'warn-box' }, 'Ubuntu reports that a reboot is required to finish installing updates.'),
+      s.rebootRequired && h('div', { class: 'warn-box' }, 'A reboot is required to finish installing updates.'),
       h(
         'div',
         { class: 'grid' },
@@ -56,8 +56,8 @@ export function render(root, ctx) {
           { class: 'grid' },
           h('div', { class: 'card' }, svc('nginx', 'nginx'), h('div', { class: 'sub muted' }, s.versions.nginx || 'not installed')),
           h('div', { class: 'card' }, svc('docker', 'Docker'), h('div', { class: 'sub muted' }, s.versions.docker || 'not installed')),
-          h('div', { class: 'card' }, svc('deploy-agent', 'Deploy agent'), h('div', { class: 'sub muted' }, 'GitHub webhook receiver')),
-          h('div', { class: 'card' }, svc('ufw', 'Firewall (ufw)'), h('div', { class: 'sub muted' }, s.versions.certbot || 'certbot not installed'))
+          !ctx.conn.basic && h('div', { class: 'card' }, svc('deploy-agent', 'Deploy agent'), h('div', { class: 'sub muted' }, 'GitHub webhook receiver')),
+          h('div', { class: 'card' }, svc(s.firewall || 'ufw', `Firewall (${s.firewall || 'ufw'})`), h('div', { class: 'sub muted' }, s.versions.certbot || 'certbot not installed'))
         )
       ),
     ];

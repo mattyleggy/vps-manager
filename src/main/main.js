@@ -20,25 +20,29 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 const ssh = new Ssh();
+const platform = require('./remote/platform')(ssh);
 const system = require('./remote/system')(ssh);
-const nginx = require('./remote/nginx')(ssh);
+const files = require('./remote/files')(ssh);
+const nginx = require('./remote/nginx')(ssh, platform);
 const docker = require('./remote/docker')(ssh);
 const github = require('./github')({
   token: () => store.githubToken(),
   // Without a token, the SSH key this app connects with can at least name the GitHub account.
   sshIdentity: () => {
-    const c = store.get().connection;
+    const c = store.connection();
     if (c.authType === 'password') return null;
     return require('./github-ssh').whoami({ authType: c.authType, keyPath: c.keyPath || defaultKeyPath(), passphrase: store.secret() });
   },
 });
-const deploy = require('./remote/deploy')(ssh, nginx, github);
+// The server's own public IP (for webhooks and DNS), unless the active server has one set in Settings.
+const address = require('./remote/address')(ssh, { override: () => store.connection().publicIp });
+const deploy = require('./remote/deploy')(ssh, nginx, github, address);
 const activity = require('./remote/activity')(ssh);
 const detect = require('./remote/detect')(ssh, nginx, deploy);
 const vultr = require('./vultr')({ key: () => store.vultrKey() });
 const security = require('./remote/security')(ssh);
 const osv = require('./osv')();
-const traffic = require('./remote/traffic')(ssh, nginx);
+const traffic = require('./remote/traffic')(ssh, nginx, platform);
 const geoip = require('./geoip')({ file: () => path.join(app.getPath('userData'), 'geoip-cache.json') });
 
 let win = null;
@@ -77,7 +81,7 @@ const shellJob = (title, cmd, { read = false, what } = {}) =>
   });
 
 // ---- actions: everything the app can do on the server (see actions.js) ----
-const actions = defineActions({ ssh, store, system, nginx, docker, deploy, github, vultr, activity, detect, security, osv, traffic, geoip, shellJob, job });
+const actions = defineActions({ ssh, store, system, nginx, docker, deploy, github, vultr, activity, detect, security, osv, traffic, geoip, address, shellJob, job, platform });
 const actionsById = new Map(actions.map((a) => [a.id, a]));
 
 // ---- review before apply ----
@@ -102,9 +106,9 @@ ipcMain.on('review:reply', (_e, id, approved) => {
   if (pending) pending.resolve(approved === true);
 });
 /** Stop / New chat: a question the assistant is still waiting on counts as "don't run". */
-function cancelChatReviews() {
+function cancelChatReviews(all = false) {
   for (const [id, pending] of reviews) {
-    if (!pending.chat) continue;
+    if (!pending.chat && !all) continue;
     reviews.delete(id);
     pending.resolve(false);
   }
@@ -113,6 +117,8 @@ function cancelChatReviews() {
 async function reviewed(action, input, origin) {
   const op = newOp();
   await ops.run(op, () => action.run(input)); // plan: reads run, changes are only recorded
+  // The plan was made on this connection; ssh.js refuses to apply it on any other (another server).
+  op.session = ssh.session;
   if (!op.steps.length) return { ok: true, data: await action.run(input) }; // turned out to be read-only
   const meta = await action.review(input);
   const approved = await askReview({
@@ -192,6 +198,8 @@ const chat = createChat({
   emit: (event) => send('chat', event),
   apiKey: () => store.aiKey(),
   serverLabel: () => (ssh.info ? `${ssh.info.username}@${ssh.info.host}` : null),
+  serverOs: async () => (await platform.info()).name,
+  basic: () => !!(ssh.info && ssh.info.basic),
 });
 
 // The config editor's "write it with AI": produces text only, which the user then saves (and reviews) as usual.
@@ -212,8 +220,60 @@ function defaultKeyPath() {
 }
 
 async function connStatus() {
-  if (!ssh.connected) return { connected: false };
+  const c = store.connection();
+  const server = { serverId: c.id, name: c.name || '' };
+  if (!ssh.connected) return { connected: false, connecting: connecting === c.id, ...server, host: c.host, username: c.username };
   return { connected: true, ...ssh.info, sudoOk: ssh.info.sudoOk };
+}
+
+/**
+ * Everything tied to the connection being left: reviews still waiting for an answer were
+ * planned on that server, so they are cancelled, and the assistant's conversation is about
+ * that server, so a new one starts (the old one stays in its saved chats).
+ */
+function leaveServer() {
+  cancelChatReviews(true);
+  chat.stop();
+  chat.reset();
+  currentChat = null;
+  send('chat', { type: 'reset' });
+}
+
+/**
+ * A "basic" server gets the assistant, files, Docker, nginx sites and the server's own health,
+ * but none of the GitHub deploy, deploy agent or Vultr parts. Set per server in Settings; left on
+ * automatic, AlmaLinux and CentOS servers are basic and Ubuntu ones are not.
+ */
+async function isBasic(c) {
+  if (c.profile === 'basic' || c.profile === 'full') return c.profile === 'basic';
+  return (await platform.info()).family === 'rhel';
+}
+
+let connecting = null; // id of the server a connect is under way to
+async function connect(id, acceptFingerprint) {
+  if (id && id !== store.connection().id) {
+    leaveServer();
+    ssh.disconnect();
+    store.setActive(id);
+  }
+  const c = store.connection();
+  if (!c.host) throw new Error('Enter the server address first');
+  const cfg = { ...c, keyPath: c.keyPath || defaultKeyPath(), secret: store.secret(c.id) };
+  const hostId = store.hostKeyId(c);
+  connecting = c.id;
+  send('conn', await connStatus());
+  try {
+    const info = await ssh.connect(cfg, { known: store.get().hostKeys[hostId], accept: acceptFingerprint });
+    store.setHostKey(hostId, info.fingerprint);
+    info.serverId = c.id;
+    info.name = c.name || '';
+    info.sudoOk = info.isRoot || (await ssh.exec('sudo -n true', { read: true })).code === 0;
+    info.basic = await isBasic(c);
+  } finally {
+    if (connecting === c.id) connecting = null;
+    send('conn', await connStatus());
+  }
+  return connStatus();
 }
 
 // ---- local handlers: things that concern this PC or the app itself, not the server ----
@@ -223,13 +283,41 @@ const handlers = {
     if (!s.connection.keyPath) s.connection.keyPath = defaultKeyPath();
     return s;
   },
-  'settings:save': (patch) => {
+  'settings:save': async (patch) => {
     store.update(patch);
     if (patch && patch.app) syncLoginItem();
+    // The connected server's own settings changed: what the app offers on it may have too.
+    if (patch && patch.connection && ssh.connected && ssh.info.serverId === store.connection().id) {
+      const basic = await isBasic(store.connection());
+      if (ssh.info && basic !== !!ssh.info.basic) {
+        ssh.info.basic = basic;
+        send('conn', await connStatus());
+      }
+    }
   },
+  // The Files screen: read-only, and not assistant tools (see remote/files.js).
+  'files:list': ({ path } = {}) => files.list(path),
+  'files:read': ({ path } = {}) => files.read(path),
   /** Sites pinned to the menu, per server: [{ name, kind }]. */
-  'pins:get': () => store.pins(store.hostKeyId(store.get().connection)),
-  'pins:toggle': ({ name, kind = 'site' } = {}) => store.togglePin(store.hostKeyId(store.get().connection), { name, kind }),
+  'pins:get': () => store.pins(store.hostKeyId(store.connection())),
+  'pins:toggle': ({ name, kind = 'site' } = {}) => store.togglePin(store.hostKeyId(store.connection()), { name, kind }),
+
+  // ---- several servers: the list, and switching the app's one connection between them ----
+  'servers:list': () => store.servers(),
+  /** The connected server's public IP and where it came from (Settings, its interfaces, its outgoing address). */
+  'server:address': () => address.info(),
+  'servers:add': (fields) => store.addServer(fields || {}),
+  'servers:clone': ({ id } = {}) => store.cloneServer(String(id || '')),
+  'servers:remove': async ({ id } = {}) => {
+    if (id === store.connection().id) {
+      leaveServer();
+      ssh.disconnect();
+    }
+    store.removeServer(id);
+    send('conn', await connStatus());
+  },
+  /** Make another saved server the active one and connect to it (host key checks as for conn:connect). */
+  'servers:switch': ({ id, acceptFingerprint } = {}) => connect(String(id || ''), acceptFingerprint),
   'conn:status': connStatus,
   'conn:pickKey': async () => {
     const r = await dialog.showOpenDialog(win, {
@@ -239,19 +327,9 @@ const handlers = {
     });
     return r.canceled ? null : r.filePaths[0];
   },
-  'conn:connect': async ({ acceptFingerprint } = {}) => {
-    const c = store.get().connection;
-    if (!c.host) throw new Error('Enter the server address first');
-    const cfg = { ...c, keyPath: c.keyPath || defaultKeyPath(), secret: store.secret() };
-    const id = store.hostKeyId(c);
-    const info = await ssh.connect(cfg, { known: store.get().hostKeys[id], accept: acceptFingerprint });
-    store.setHostKey(id, info.fingerprint);
-    info.sudoOk = info.isRoot || (await ssh.exec('sudo -n true', { read: true })).code === 0;
-    send('conn', await connStatus());
-    return connStatus();
-  },
+  'conn:connect': ({ acceptFingerprint } = {}) => connect(null, acceptFingerprint),
   'conn:disconnect': () => ssh.disconnect(),
-  'conn:forgetHostKey': () => store.forgetHostKey(store.hostKeyId(store.get().connection)),
+  'conn:forgetHostKey': ({ id } = {}) => store.forgetHostKey(store.hostKeyId(store.server(id))),
 
   'chat:send': ({ text, mode }) => chat.send(String(text || ''), { mode: mode === 'server' ? 'server' : 'agent' }),
   'chat:stop': () => {
@@ -363,8 +441,8 @@ ipcMain.handle('rpc', async (_event, channel, payload) => {
   }
 });
 
-ssh.on('closed', () => {
-  send('conn', { connected: false });
+ssh.on('closed', async () => {
+  send('conn', await connStatus());
   setActiveCount(0);
 });
 
@@ -388,7 +466,8 @@ function setActiveCount(n) {
   if (!n) win.setOverlayIcon(null, '');
 }
 (async function pollActivity() {
-  if (ssh.connected && Date.now() - countAt > ACTIVITY_POLL_MS - 1000) {
+  // A basic server has no Deployments screen to count for.
+  if (ssh.connected && !ssh.info.basic && Date.now() - countAt > ACTIVITY_POLL_MS - 1000) {
     try {
       setActiveCount((await activity.list()).active.length);
     } catch {

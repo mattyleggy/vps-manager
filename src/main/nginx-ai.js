@@ -6,7 +6,7 @@
 
 const MODEL = 'claude-opus-5-5';
 
-const SYSTEM = `You write nginx configuration files for VPS Manager, a desktop app that manages one Ubuntu server. The file you write is one site config from /etc/nginx/sites-available (or /etc/nginx/conf.d); nginx includes it inside its http {} block, so it holds server {} blocks and http-level directives such as upstream, map and limit_req_zone, never http {} or events {}.
+const SYSTEM = `You write nginx configuration files for VPS Manager, a desktop app that manages one Linux server (Ubuntu or AlmaLinux). The file you write is one site config from /etc/nginx/sites-available (or /etc/nginx/conf.d); nginx includes it inside its http {} block, so it holds server {} blocks and http-level directives such as upstream, map and limit_req_zone, never http {} or events {}.
 
 Reply with the complete file and nothing else: no markdown code fences, no explanation before or after it. The reply is streamed straight into the user's editor, and they review it before saving.
 
@@ -14,7 +14,7 @@ Rules:
 - Change what the request asks for and keep everything else as it is, including comments, ordering and formatting, so the user's diff shows only the real change.
 - Keep lines managed by Certbot (marked "# managed by Certbot"), ssl_certificate paths and redirect blocks it created unless the request is about them. Never point ssl_certificate at a file that is not already referenced in the current config.
 - Proxied apps run on 127.0.0.1 ports. Forward Host, X-Real-IP, X-Forwarded-For and X-Forwarded-Proto. Use proxy_http_version 1.1 and the Upgrade/Connection headers when WebSockets may be used.
-- Write for the nginx version in Ubuntu LTS (1.24): "listen 443 ssl http2" rather than the standalone http2 directive.
+- Write for the nginx version in Ubuntu LTS (1.24), which AlmaLinux's newer one also accepts: "listen 443 ssl http2" rather than the standalone http2 directive.
 - Indent with 4 spaces. A short comment is welcome where a line's purpose is not obvious.
 - The result must pass nginx -t. Every directive ends with ";", braces balance, and any variable you use (such as $connection_upgrade) is defined.
 - If the request cannot be done in nginx config, return the current file unchanged with a comment at the top explaining why.`;

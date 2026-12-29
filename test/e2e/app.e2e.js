@@ -77,8 +77,22 @@ global.fetch = async (url, opts = {}) => {
   return new Response(JSON.stringify(ghHooks.length && String(url).includes('/hooks') ? ghHooks : []), { status: 200 });
 };
 const ran = []; // every command line the "server" received
+// The instance's own public IP, as its interfaces report it: not the SSH address (test-host), as
+// when SSH goes through a forwarded port elsewhere. Webhooks and DNS records must use this one.
+const INSTANCE_IP = '198.51.100.20';
 function answer(line, stdin) {
+  if (line.includes('ip -4 -o addr show')) return [0, `10.0.0.5
+${INSTANCE_IP}
+`];
+  if (line.includes('api.ipify.org')) return [0, '192.0.2.99'];
   if (/python3 -/.test(line)) {
+    // the Files screen: one script lists a folder or reads a file, as its (base64) input says
+    if (stdin.includes("IN['op'] == 'list'")) {
+      const input = JSON.parse(Buffer.from(/b64decode\('([^']+)'\)/.exec(stdin)[1], 'base64').toString());
+      const entry = (name, kind, size) => ({ name, kind, size, mtime: Date.now() / 1000 - 3600, mode: kind === 'dir' ? 'drwxr-xr-x' : '-rw-r--r--', owner: 'apache:apache' });
+      if (input.op === 'read') return [0, JSON.stringify({ path: input.path, size: 19, mtime: 1, mode: '-rw-r--r--', owner: 'apache:apache', truncated: false, content: '<?php echo "hi";\n' })];
+      return [0, JSON.stringify({ path: input.path, entries: [entry('wp-content', 'dir', 4096), entry('index.php', 'file', 19)], total: 2, truncated: false })];
+    }
     // the activity scan also reads history.jsonl, so it is matched before the deploy status
     if (stdin.includes("b'DEPLOY_PROJECT='")) return [0, JSON.stringify(activityScan())];
     // the full deploy history (Deployments screen) also reads history.jsonl
@@ -99,7 +113,7 @@ function answer(line, stdin) {
   return [0, ''];
 }
 const isRead = (l) =>
-  /python3 -|docker ps|docker compose ls|test -e|sudo -n true|nginx -t 2>&1'$|ss -ltnH|fpm\.sock/.test(l) ||
+  /python3 -|ip -4 -o addr show|api\.ipify\.org|docker ps|docker compose ls|test -e|sudo -n true|nginx -t 2>&1'$|ss -ltnH|fpm\.sock/.test(l) ||
   (l.includes('config.json') && !l.includes('.tmp')) || // reading the agent config
   l.includes('config --get remote.origin.url') || // does the checkout pull over HTTPS?
   (l.includes('.pub') && l.includes('2>/dev/null') && !l.includes('ssh-keygen')); // "is there a key yet?"
@@ -107,7 +121,9 @@ const changes = () => ran.filter((l) => !isRead(l));
 
 const shell = { opened: [], typed: '', sizes: [] };
 const { Ssh } = require(src('ssh.js'));
-Ssh.prototype.connect = async function () {
+Ssh.prototype.connect = async function (cfg = {}) {
+  this.disconnect();
+  this.session++;
   this.client = {
     exec(line, cb) {
       ran.push(line);
@@ -141,7 +157,7 @@ Ssh.prototype.connect = async function () {
     },
     end() {},
   };
-  this.info = { host: 'test-host', port: 22, username: 'deploy', isRoot: false, fingerprint: 'SHA256:test' };
+  this.info = { host: cfg.host || 'test-host', port: 22, username: cfg.username || 'deploy', isRoot: false, fingerprint: 'SHA256:test' };
   return this.info;
 };
 
@@ -511,16 +527,16 @@ app.whenReady().then(async () => {
   await until(`!!t.btn('Point DNS here')`);
   vultrCalls.length = 0;
   await js(`t.btn('Point DNS here').click()`);
-  expect('pointing DNS opens a review with one step', await until(`t.modalText().includes('Point example.com at this server') && t.modal().querySelectorAll('.step').length === 1`, 8000), await js(`t.modalText()`));
+  expect('pointing DNS opens a review with one step', await until(`t.modalText().includes('Point example.com at ${INSTANCE_IP}') && t.modal().querySelectorAll('.step').length === 1`, 8000), await js(`t.modalText()`));
   const dnsDialog = await js(`t.modalText()`);
-  expect('review shows the exact Vultr request', dnsDialog.includes('POST https://api.vultr.com/v2/domains/example.com/records') && dnsDialog.includes('"data": "203.0.113.5"') && dnsDialog.includes('Vultr API') && !dnsDialog.includes('vultr-test'), dnsDialog);
+  expect('review shows the exact Vultr request', dnsDialog.includes('POST https://api.vultr.com/v2/domains/example.com/records') && dnsDialog.includes(`"data": "${INSTANCE_IP}"`) && dnsDialog.includes(`Point example.com at ${INSTANCE_IP}`) && dnsDialog.includes('Vultr API') && !dnsDialog.includes('vultr-test'), dnsDialog);
   expect('before approval Vultr was only read', vultrCalls.length > 0 && vultrCalls.every((c) => c.method === 'GET'), JSON.stringify(vultrCalls));
   await js(`t.btn('Run command', t.modal()).click()`);
   for (const end = Date.now() + 6000; Date.now() < end && !vultrCalls.some((c) => c.method === 'POST'); ) await wait(100);
   const dnsPost = vultrCalls.find((c) => c.method === 'POST');
   expect(
     'approved: the A record is created with the saved key, and the server is untouched',
-    !!dnsPost && dnsPost.url === 'https://api.vultr.com/v2/domains/example.com/records' && JSON.stringify(dnsPost.body) === '{"name":"","type":"A","data":"203.0.113.5","ttl":300}' && dnsPost.auth === 'Bearer vultr-test' && changes().length === 0,
+    !!dnsPost && dnsPost.url === 'https://api.vultr.com/v2/domains/example.com/records' && JSON.stringify(dnsPost.body) === `{"name":"","type":"A","data":"${INSTANCE_IP}","ttl":300}` && dnsPost.auth === 'Bearer vultr-test' && changes().length === 0,
     JSON.stringify([vultrCalls, changes()])
   );
 
@@ -593,6 +609,64 @@ app.whenReady().then(async () => {
   const idle = Date.now() + 8000;
   while (Date.now() < idle && win.getTitle() !== 'VPS Manager') await wait(100);
   expect('when it finishes, the taskbar button and the menu go back to normal', JSON.stringify(taskbar.progress[taskbar.progress.length - 1]) === '[-1,"none"]' && taskbar.overlay[taskbar.overlay.length - 1] === null && win.getTitle() === 'VPS Manager' && (await until(`!!document.querySelector('#nav .nav-count.hidden')`, 2000)), JSON.stringify([taskbar, win.getTitle()]));
+
+  // ---- several servers: switch from the top bar; a review left open for the old one is cancelled
+  await js(`window.api.invoke('servers:add', { name: 'Staging', host: 'stage-host', username: 'deploy', authType: 'agent' })`);
+  await js(`t.nav('Sites')`);
+  await until(`!!t.btn('Disable')`, 8000);
+  await js(`t.btn('Disable').click()`);
+  expect('a review is open on the first server', await until(`t.modalText().includes('deploy@test-host')`), await js(`t.modalText()`));
+  ran.length = 0;
+  await js(`document.getElementById('conn-pill').click()`);
+  expect('the server pill lists both servers', await until(`(document.querySelector('.server-menu:not(.hidden)')?.innerText || '').includes('Staging') && document.querySelector('.server-menu').innerText.includes('deploy@test-host')`), await js(`document.querySelector('.server-menu')?.innerText`));
+  await js(`[...document.querySelectorAll('.server-option')].find((b) => b.innerText.includes('Staging')).click()`);
+  expect('picking one connects to it and the pill shows it', await until(`document.getElementById('conn-pill').innerText.includes('Staging') && document.getElementById('conn-pill').classList.contains('online')`, 8000), await js(`document.getElementById('conn-pill').innerText`));
+  expect('the pill shows the name and address and nothing else', /^\s*Staging\s*deploy@stage-host\s*$/.test(await js(`document.getElementById('conn-pill').textContent`)), await js(`document.getElementById('conn-pill').textContent`));
+  expect('the open review for the old server is closed and nothing ran', (await until(`!t.modal()`)) && changes().length === 0, JSON.stringify([await js(`t.modalText()`), changes()]));
+  expect('the screen reloads from the new server', await until(`t.view().includes('example.com')`, 8000), await js(`t.view()`));
+  await js(`t.btn('Disable').click()`);
+  expect('reviews now target the new server', await until(`t.modalText().includes('deploy@stage-host')`), await js(`t.modalText()`));
+  await js(`t.btn('Cancel', t.modal()).click()`);
+  const list = await js(`window.api.invoke('servers:list')`);
+  expect('both servers are saved, the new one active', list.ok && list.data.servers.length === 2 && list.data.servers.find((x) => x.id === list.data.active).name === 'Staging', JSON.stringify(list));
+
+  // ---- duplicating a server keeps how to connect (user, key, saved secret) under a new name
+  await js(`window.api.invoke('settings:save', { connection: { id: ${JSON.stringify(list.data.active)}, authType: 'password', secret: 'pw-123' } })`);
+  await js(`t.nav('Settings')`);
+  await until(`!!t.btn('Duplicate')`, 8000);
+  await js(`t.btn('Duplicate', [...document.querySelectorAll('#view .server-row')].find((r) => r.innerText.includes('Staging'))).click()`);
+  expect('duplicate opens the copy for editing', await until(`t.view().includes('Connection: Staging (copy)')`, 8000), await js(`t.view()`));
+  const after = (await js(`window.api.invoke('servers:list')`)).data;
+  const copy = after.servers.find((x) => x.name === 'Staging (copy)');
+  const orig = after.servers.find((x) => x.name === 'Staging');
+  expect('the copy has the same user, auth and saved password, and the original stays active', copy && copy.id !== orig.id && copy.host === 'stage-host' && copy.username === 'deploy' && copy.authType === 'password' && copy.hasSecret && after.active === orig.id, JSON.stringify(after));
+
+  // ---- Files: a read-only look at the web root
+  // The Deployments button also holds its count badge, so match on how a label starts.
+  const inNav = `((x) => [...document.querySelectorAll('#nav button')].some((b) => b.textContent.trim().startsWith(x)))`;
+  await js(`t.nav('Files')`);
+  expect('Files opens in /var/www/html, folders first', await until(`t.view().includes('wp-content') && t.view().includes('index.php') && document.querySelector('#view .crumbs').innerText.replace(/\\s+/g, ' ').trim() === '/ › var › www › html'`, 8000), await js(`t.view()`));
+  await js(`t.btn('index.php', document.getElementById('view')).click()`);
+  expect('a file opens as text, with the way back up', await until(`t.view().includes('<?php echo "hi";') && !!t.btn('Back to folder')`, 8000), await js(`t.view()`));
+  await js(`t.btn('www', document.querySelector('#view .crumbs')).click()`);
+  expect('the breadcrumbs go back up', await until(`!!document.querySelector('#view .crumbs') && document.querySelector('#view .crumbs').innerText.replace(/\\s+/g, ' ').trim() === '/ › var › www'`, 8000), await js(`t.view()`));
+
+  // ---- a basic server: no GitHub deploys, auto-deploy or Vultr
+  expect('a full server has every screen', await js(`['Deployments', 'Auto-deploy', 'DNS', 'Instance', 'Files', 'Docker'].every(${inNav})`), await js(`document.getElementById('nav').innerText`));
+  await js(`window.api.invoke('settings:save', { connection: { id: ${JSON.stringify(orig.id)}, profile: 'basic' } })`);
+  expect(
+    'a basic server keeps Files, Docker and Sites and drops Deployments, Auto-deploy, DNS and Instance',
+    await until(`!['Deployments', 'Auto-deploy', 'DNS', 'Instance'].some(${inNav}) && ['Overview', 'Sites', 'Docker', 'Files', 'Server patches', 'Settings'].every(${inNav})`, 8000),
+    await js(`document.getElementById('nav').innerText`)
+  );
+  await js(`t.nav('Sites')`);
+  expect('its Sites screen has no GitHub, auto-deploy or DNS buttons', (await until(`t.view().includes('example.com') && !!t.btn('Edit')`, 8000)) && (await js(`!t.btn('Launch from GitHub') && !t.btn('Auto-deploy', document.getElementById('view')) && !t.btn('Point DNS here')`)), await js(`t.view()`));
+  modelRequests.length = 0;
+  script.push(reply('Nothing to do.'));
+  await js(`window.api.invoke('chat:send', { text: 'hello' })`);
+  await until(`t.chat().includes('Nothing to do.')`, 8000);
+  const basicTools = modelRequests.length ? modelRequests[0].tools.map((x) => x.name) : [];
+  expect('the assistant has no deploy, GitHub or Vultr tools there', basicTools.includes('docker_list') && !basicTools.some((n) => /^(deploy|github|vultr|activity)_/.test(n)) && /basic server/.test(modelRequests[0].system), JSON.stringify(basicTools));
 
   expect('no console errors', errors.length === 0, JSON.stringify(errors));
   console.log(failures ? `${failures} FAILED` : 'ALL PASSED');

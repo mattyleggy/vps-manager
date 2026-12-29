@@ -15,7 +15,7 @@ function installForm(status, ctx) {
       'div',
       { class: 'field-row' },
       field('Webhook hostname (recommended)', host, 'A (sub)domain pointing at this server. nginx will forward /hooks/ on it to the agent, and you can add HTTPS to it from the Sites page. Leave blank to expose the port directly over plain HTTP instead.'),
-      field('Agent port', port, 'Local port the agent listens on. With no hostname this port is opened in ufw — also allow it in the Vultr firewall if you use one.')
+      field('Agent port', port, 'Local port the agent listens on. With no hostname this port is opened in the server’s firewall (ufw, or firewalld on AlmaLinux) — also allow it in the Vultr firewall if you use one.')
     ),
     h(
       'div',
@@ -34,6 +34,21 @@ function installForm(status, ctx) {
   );
 }
 
+const ADDRESS_SOURCE = {
+  settings: 'set for this server in Settings',
+  interface: 'read from the server’s network interfaces',
+  egress: 'the address the server reaches the internet from',
+  ssh: 'the address the app connects to',
+};
+/** Under the payload URL: which IP it uses and why, when that is not simply the SSH address. */
+function addressNote(a) {
+  if (!a) return null;
+  const k = h('div', { class: 'k' });
+  if (!a.ip) return [k, h('div', { class: 'warn-box' }, `Could not work out this server's public IP, so the URL uses the SSH address ${a.sshHost}. Set the public IP for this server in Settings.`)];
+  if (a.ip === a.sshHost) return null;
+  return [k, h('div', { class: 'muted' }, `${a.ip} is this server's own public IP (${ADDRESS_SOURCE[a.source] || a.source}), not the SSH address ${a.sshHost}. To use another, set it for this server in Settings.`)];
+}
+
 function webhookCard(status, ctx) {
   const cfg = status.config;
   const insecure = status.webhookUrl.startsWith('http://');
@@ -45,6 +60,7 @@ function webhookCard(status, ctx) {
       { class: 'kv' },
       h('div', { class: 'k' }, 'Payload URL'),
       copyLine(status.webhookUrl),
+      addressNote(status.address),
       h('div', { class: 'k' }, 'Content type'),
       h('div', { class: 'mono' }, 'application/json'),
       h('div', { class: 'k' }, 'Secret'),

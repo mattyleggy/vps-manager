@@ -17,6 +17,7 @@
 //   forModel    optional (result, input) => what the model should see instead of the raw
 //               result (trim bulk, hide secrets)
 
+const fixedPlatform = require('./remote/platform').fixed;
 const dns = require('dns').promises;
 const net = require('net');
 const { check, port } = require('./validate');
@@ -41,7 +42,7 @@ const COMPOSE_NOTES = {
 
 /** Commands that get the red "read carefully" treatment when the assistant proposes them in Server mode. */
 const DANGEROUS =
-  /\brm\s+-\w*[rf]|\bmkfs|\bdd\s+if=|\b(reboot|shutdown|poweroff|halt|userdel|deluser|wipefs|fdisk|parted)\b|\bchmod\s+-R|\bchown\s+-R|\biptables\s+-F|\bufw\s+(disable|reset|deny)|\bsystemctl\s+(stop|disable|mask)\b|\bapt(-get)?\s+(remove|purge|autoremove)|\bdrop\s+(table|database)\b|\btruncate\b|>\s*\/(etc|boot|var\/lib)\//i;
+  /\brm\s+-\w*[rf]|\bmkfs|\bdd\s+if=|\b(reboot|shutdown|poweroff|halt|userdel|deluser|wipefs|fdisk|parted)\b|\bchmod\s+-R|\bchown\s+-R|\biptables\s+-F|\bufw\s+(disable|reset|deny)|\bsystemctl\s+(stop|disable|mask)\b|\bapt(-get)?\s+(remove|purge|autoremove)|\b(dnf|yum)\s+(-\S+\s+)*(remove|erase|autoremove)|\bfirewall-cmd\b.*--(remove-|panic-on)|\bsetenforce\s+0|\bdrop\s+(table|database)\b|\btruncate\b|>\s*\/(etc|boot|var\/lib)\//i;
 
 const SITE_KIND ={ type: 'string', enum: ['site', 'conf.d'], description: '"site" = /etc/nginx/sites-available (the normal case), "conf.d" = /etc/nginx/conf.d' };
 
@@ -94,7 +95,9 @@ function launchInput(a, { hasToken, certEmail }) {
   return L;
 }
 
-module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, activity, detect, security, osv, traffic, geoip, shellJob, job }) => {
+module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, activity, detect, security, osv, traffic, geoip, address, shellJob, job, platform = fixedPlatform() }) => {
+  // The server's own public IP (see remote/address.js); null when it can't be worked out.
+  const publicIp = () => (address ? address.publicIp().catch(() => null) : Promise.resolve(null));
   // The last repository scan, so reopening the screen (or the assistant asking) doesn't re-run it.
   let repoScan = null;
 
@@ -116,7 +119,7 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
 
   /** Resolve domains from this PC: does each point at the server ('ok'), elsewhere, or nowhere ('none')? */
   async function dnsStatus(domains, ips) {
-    const mine = new Set([...(ips || (await system.info()).ips), ssh.info.host]);
+    const mine = new Set([...(ips || (await system.info()).ips), ssh.info.host, await publicIp()].filter(Boolean));
     const out = {};
     await Promise.all(
       domains.slice(0, 200).map(async (d) => {
@@ -143,7 +146,7 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
     const instances = await vultr.listInstances();
     let inst = id ? instances.find((i) => i.id === id) : null;
     if (!inst && !id && ssh.connected) {
-      const mine = new Set([ssh.info.host]);
+      const mine = new Set([ssh.info.host, await publicIp()].filter(Boolean));
       if (!net.isIP(ssh.info.host)) (await dns.resolve4(ssh.info.host).catch(() => [])).forEach((a) => mine.add(a));
       (await system.info().then((s) => s.ips).catch(() => [])).forEach((a) => mine.add(a));
       inst = instances.find((i) => mine.has(i.main_ip) || mine.has(i.v6_main_ip) || mine.has(i.internal_ip));
@@ -205,8 +208,14 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
     const ns = (await dns.resolveNs(zone).catch(() => [])).map((n) => n.toLowerCase().replace(/\.$/, '')).sort();
     return { ns, active: ns.some((n) => n.endsWith('.vultr.com')) };
   }
-  /** The server's public IPv4 address: the address the app connects to, resolved if it is a name. */
+  /**
+   * The server's public IPv4 address: the one set for it in Settings, else what the server
+   * itself reports (SSH may reach it through a forwarded address), else the address the app
+   * connects to, resolved if it is a name.
+   */
   async function serverIp() {
+    const reported = await publicIp();
+    if (reported) return reported;
     const host = ssh.info.host;
     if (net.isIPv4(host)) return host;
     const addrs = await dns.resolve4(host).catch(() => []);
@@ -267,7 +276,7 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
     },
     {
       id: 'system:info',
-      description: 'Get server health: hostname, Ubuntu version, uptime, load, memory, disk, IP addresses, and whether nginx, docker, ufw and the deploy agent are running. Use for any "how is the server doing" question.',
+      description: 'Get server health: hostname, OS version (Ubuntu, AlmaLinux or CentOS), uptime, load, memory, disk, IP addresses, and whether nginx, docker, the firewall (ufw or firewalld; "firewall" names which) and the deploy agent are running. Use for any "how is the server doing" question.',
       input: obj(),
       run: () => system.info(),
     },
@@ -296,7 +305,7 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
       input: obj(),
       review: () => ({
         title: 'Keep 24 hours of usage history (sysstat)',
-        detail: 'Installs the sysstat package from Ubuntu if it is missing, turns its collector on and sets it to take a sample every 2 minutes. It keeps about a month of daily files in /var/log/sysstat (a few MB). The graphs fill in from now on; nothing from before is available.',
+        detail: 'Installs the sysstat package from the distribution if it is missing, turns its collector on and sets it to take a sample every 2 minutes. It keeps about a month of daily files in /var/log/sysstat (/var/log/sa on AlmaLinux; a few MB). The graphs fill in from now on; nothing from before is available.',
       }),
       run: () => shellJob('Enable sysstat history', system.ENABLE_HISTORY),
     },
@@ -331,9 +340,9 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
         'Security check of the git repositories cloned on the server: finds every checkout under /opt, /srv, /var/www, /home, /root (and every deploy project folder), reads its lockfiles (package-lock.json, yarn.lock, pnpm-lock.yaml, composer.lock, Pipfile.lock, poetry.lock, uv.lock, requirements*.txt, Cargo.lock, Gemfile.lock, go.mod) and checks each pinned package version against the OSV.dev vulnerability database. Returns each repo (path, origin, branch, last commit, uncommitted changes) with its known vulnerabilities (advisory id, severity, package, installed version, fixed versions). The result is cached; refresh: true scans again. Read-only.',
       input: obj({ refresh: { type: 'boolean', description: 'Scan again instead of returning the last result' } }),
       async run({ refresh } = {}) {
-        if (repoScan && !refresh && repoScan.host === ssh.info.host) return repoScan;
+        if (repoScan && !refresh && repoScan.host === `${ssh.info.host}:${ssh.info.port}`) return repoScan;
         const { result, osvError } = await checkRepos(await security.repos());
-        const out = { ...result, osvError, scannedAt: Date.now() / 1000, host: ssh.info.host };
+        const out = { ...result, osvError, scannedAt: Date.now() / 1000, host: `${ssh.info.host}:${ssh.info.port}` };
         if (!osvError) repoScan = out;
         return out;
       },
@@ -353,7 +362,7 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
         const { result, osvError } = await checkRepos(scan);
         const repo = result.repos[0];
         if (osvError) return { repo, osvError };
-        if (repoScan && repoScan.host === ssh.info.host) {
+        if (repoScan && repoScan.host === `${ssh.info.host}:${ssh.info.port}`) {
           const i = repoScan.repos.findIndex((r) => r.path === repo.path);
           if (i >= 0) repoScan.repos[i] = repo;
           else repoScan.repos.push(repo);
@@ -364,31 +373,35 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
     {
       id: 'system:updates',
       description:
-        'Patches the server needs: every package apt can upgrade (installed and available version, source package, and whether it comes from a -security pocket), packages a plain upgrade keeps back, held packages, when the package lists were last refreshed, whether a reboot is required (and which packages asked for it), the running vs newest installed kernel, and whether unattended-upgrades is on. Read-only; run system_aptRefresh first if the lists are old.',
+        'Patches the server needs: every package apt (Ubuntu), dnf (AlmaLinux) or yum (CentOS 7; "manager" says which) can upgrade (installed and available version, source package, and whether it is a security fix: from a -security pocket on Ubuntu, named in a security advisory on AlmaLinux, listed under advisories; CentOS 7 publishes no advisories, so nothing is marked there), packages a plain upgrade keeps back, held or version-locked packages, when the package lists were last refreshed, whether a reboot is required (and which packages asked for it), the running vs newest installed kernel, and whether unattended-upgrades, dnf-automatic or yum-cron is installing updates on its own. Read-only; run system_aptRefresh first if the lists are old.',
       input: obj(),
       run: () => security.updates(),
     },
     {
       id: 'system:aptRefresh',
       change: true,
-      description: 'Run apt-get update so the list of available updates (system_updates) is current. Changes nothing installed.',
+      description: 'Refresh the package lists (apt-get update on Ubuntu, dnf or yum makecache on AlmaLinux / CentOS) so the list of available updates (system_updates) is current. Changes nothing installed.',
       input: obj(),
-      review: () => ({ title: 'Refresh the package lists (apt-get update)', detail: 'Downloads the latest package indexes from the Ubuntu mirrors. Nothing is installed or upgraded.' }),
-      run: () => shellJob('apt-get update', security.refreshCommand()),
+      review: () => ({ title: 'Refresh the package lists', detail: 'Downloads the latest package indexes from the distribution\'s mirrors (apt-get update; dnf or yum makecache on AlmaLinux and CentOS). Nothing is installed or upgraded.' }),
+      run: async () => {
+        const { pm } = await platform.info();
+        return shellJob(pm === 'apt' ? 'apt-get update' : `${pm} makecache`, security.refreshCommand(pm));
+      },
     },
     {
       id: 'system:upgrade',
       change: true,
       description:
-        'Install package updates on the server. With packages, upgrades only those (already-installed) packages, which is how to apply just the security updates from system_updates; without, runs apt-get upgrade for everything (it never removes packages or installs new ones, so kept-back packages stay). Existing config files are kept. Services using upgraded libraries are restarted by needrestart where installed.',
+        'Install package updates on the server. With packages, upgrades only those (already-installed) packages, which is how to apply just the security updates from system_updates; without, upgrades everything: apt-get upgrade on Ubuntu (it never removes packages or installs new ones, so kept-back packages stay), dnf upgrade on AlmaLinux, yum upgrade on CentOS 7. Existing config files are kept. On Ubuntu, services using upgraded libraries are restarted by needrestart where installed.',
       input: obj({ packages: { type: 'array', items: { type: 'string' }, description: 'Package names to upgrade; omit for all' } }),
       review: ({ packages } = {}) => ({
-        title: packages && packages.length ? `Install ${packages.length} package update${packages.length === 1 ? '' : 's'}` : 'Install all available updates (apt-get upgrade)',
+        title: packages && packages.length ? `Install ${packages.length} package update${packages.length === 1 ? '' : 's'}` : 'Install all available updates',
         detail: `${packages && packages.length ? `Upgrades: ${packages.join(', ')}. ` : ''}Your changed config files are kept. Services that use upgraded libraries may restart briefly; a kernel or libc update needs a reboot to take effect.`,
       }),
-      run: ({ packages } = {}) => {
+      run: async ({ packages } = {}) => {
         const list = (packages || []).map((p) => check('aptPackage', p));
-        return shellJob(list.length ? `Upgrade ${list.length} package${list.length === 1 ? '' : 's'}` : 'apt-get upgrade', security.upgradeCommand(list));
+        const { pm } = await platform.info();
+        return shellJob(list.length ? `Upgrade ${list.length} package${list.length === 1 ? '' : 's'}` : pm === 'apt' ? 'apt-get upgrade' : `${pm} upgrade`, security.upgradeCommand(list, pm));
       },
     },
     {
@@ -480,7 +493,8 @@ module.exports = ({ ssh, store, system, nginx, docker, deploy, github, vultr, ac
             if (!d.active) lines.push(`Heads-up: ${z} ${d.ns.length ? `uses the nameservers ${d.ns.join(', ')}` : 'has no nameservers that could be looked up'}, not Vultr's. These records have no effect until its nameservers at the registrar are set to ${NAMESERVERS.join(' and ')}.`);
           }
         }
-        return { title: `Point ${domains.join(', ')} at ${ip || 'this server'}`, detail: lines.join('\n\n') };
+        const at = ip || (await serverIp().catch(() => null));
+        return { title: `Point ${domains.join(', ')} at ${at || 'this server'}`, detail: lines.join('\n\n') };
       },
       async run({ domains, ip, ttl }) {
         const target = ip ? String(ip).trim() : await serverIp();

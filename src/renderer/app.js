@@ -1,4 +1,4 @@
-import { h, api, button, copyButton, reviewModal, icon } from './ui.js';
+import { h, api, button, copyButton, reviewModal, closeReviews, icon } from './ui.js';
 import * as overview from './views/overview.js';
 import * as activity from './views/activity.js';
 import * as instance from './views/instance.js';
@@ -14,6 +14,8 @@ import * as repos from './views/repos.js';
 import * as patches from './views/patches.js';
 import * as terminal from './views/terminal.js';
 import * as traffic from './views/traffic.js';
+import * as files from './views/files.js';
+import { serverSwitcher } from './servers.js';
 
 const VIEWS = [
   ['overview', 'Overview', overview, 'Monitor'],
@@ -22,6 +24,7 @@ const VIEWS = [
   ['domains', 'Sites', domains, 'Network'],
   ['dns', 'DNS', dns, 'Network'],
   ['docker', 'Docker', docker, 'Apps'],
+  ['files', 'Files', files, 'Apps'],
   ['deploys', 'Auto-deploy', deploys, 'Apps'],
   ['repos', 'Repositories', repos, 'Security'],
   ['patches', 'Server patches', patches, 'Security'],
@@ -34,6 +37,11 @@ const SUBPAGES = {
 };
 
 const state = { conn: { connected: false }, view: 'overview', params: {}, pins: [] };
+
+// A "basic" server (set per server in Settings; the default for AlmaLinux and CentOS) has no GitHub
+// deploys, deploy agent or Vultr, so the screens for those are left out of its menu.
+const BASIC_HIDDEN = new Set(['instance', 'activity', 'dns', 'deploys']);
+const shown = (id) => !(state.conn.connected && state.conn.basic && BASIC_HIDDEN.has(id));
 
 // ---- sites pinned to the menu (saved per server), each opening that site's traffic ----
 const isPinned = (name, kind = 'site') => state.pins.some((p) => p.name === name && p.kind === kind);
@@ -94,6 +102,7 @@ function renderNav() {
   const items = [];
   const pin = openPin();
   for (const [id, label, , g] of VIEWS) {
+    if (!shown(id)) continue;
     if (g !== group) {
       group = g;
       items.push(h('div', { class: 'nav-group' }, g));
@@ -117,10 +126,7 @@ function renderNav() {
     }
   }
   navEl.replaceChildren(...items);
-  const c = state.conn;
-  const pill = document.getElementById('conn-pill');
-  pill.classList.toggle('online', !!c.connected);
-  pill.replaceChildren(icon('server', 14), h('span', { class: `dot ${c.connected ? 'ok' : ''}` }), h('span', { class: 'conn-text' }, c.connected ? `${c.username}@${c.host}` : 'Not connected'));
+  switcher.render();
 }
 
 // Clean-up registered by the screen on show (editors to dispose, streams to stop), run when it is left.
@@ -145,6 +151,14 @@ function go(id, fromNav = false, params) {
   const [label, mod] = SUBPAGES[id] || VIEWS.find((v) => v[0] === id).slice(1, 3);
   const ctx = { conn: state.conn, go, fromNav, params: state.params, isPinned, togglePin, refresh: () => go(state.view), onLeave: (fn) => leaving.push(fn) };
   if (!state.conn.connected && id !== 'settings') {
+    const c = state.conn;
+    if (c.connecting) {
+      root.append(
+        h('div', { class: 'page-head' }, h('h1', null, label)),
+        h('div', { class: 'card empty-state' }, h('div', { class: 'empty-icon' }, h('span', { class: 'dot run' })), h('div', { class: 'empty-title' }, `Connecting to ${c.name || c.host}…`), h('div', { class: 'field muted mono' }, `${c.username}@${c.host}`))
+      );
+      return;
+    }
     root.append(
       h('div', { class: 'page-head' }, h('h1', null, label)),
       h(
@@ -163,7 +177,9 @@ function go(id, fromNav = false, params) {
 
 chat.init();
 terminal.init(() => !!state.conn.connected);
-document.getElementById('conn-pill').addEventListener('click', () => go('settings'));
+// The server pill in the top bar drops down a list of saved servers to switch between.
+const switcher = serverSwitcher({ getConn: () => state.conn, go });
+document.getElementById('conn-pill').replaceWith(switcher.el);
 
 // ---- job drawer: live output of long-running commands ----
 const jobs = document.getElementById('jobs');
@@ -209,10 +225,18 @@ window.api.on('review', (plan) => {
 });
 
 window.api.on('conn', (conn) => {
-  const was = state.conn.connected;
+  const prev = state.conn;
+  const was = prev.connected;
   state.conn = conn;
+  // Switched to another server: its pinned sites differ, and a sub-page (one site) may not exist there.
+  const switched = conn.serverId && prev.serverId && conn.serverId !== prev.serverId;
+  if (switched) {
+    state.pins = [];
+    closeReviews();
+  }
   if (conn.connected && !was) loadPins();
-  if (was !== conn.connected) go(conn.connected && state.view === 'settings' ? 'overview' : state.view);
+  if ((switched && SUBPAGES[state.view]) || !shown(state.view)) go('overview');
+  else if (was !== conn.connected || !!prev.connecting !== !!conn.connecting) go(conn.connected && state.view === 'settings' ? 'overview' : state.view);
   else renderNav();
 });
 
