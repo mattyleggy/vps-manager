@@ -1,0 +1,89 @@
+/* What every theme except Original shares. Loaded before the themes, with the same specificity, so
+   each of them can still change any of it. */
+:root:not([data-theme='original']) {
+  /* Charts get their own colours: checked, per theme, for telling series apart with colour blindness.
+     The variables are the ones the charts already use. */
+  .chart { --accent: var(--c-blue); --info: var(--c-blue); --accent-2: var(--c-teal); --ok: var(--c-teal); --warn: var(--c-amber); --bad: var(--c-pink); }
+  .chart:has(.traffic-chart) { --accent-2: var(--c-blue); --bad: var(--c-red); }
+  .traffic-chart .bar-ok { opacity: 1; }
+
+  /* the app's icon instead of a drawn mark */
+  .brand-mark { width: 24px; height: 24px; border-radius: 0; background: url('../../../build/icon.png') center / contain no-repeat; box-shadow: none; &::before, &::after { display: none; } }
+
+  /* sentence case, no letter-spacing */
+  :is(.nav-group, th, .stat .label, .confirm-kicker, .history-head) { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 500; }
+  h1, h2, .stat .value { letter-spacing: normal; }
+  .stat::after { display: none; }
+  .sidebar-foot { display: none; }
+
+  /* server pill on the left, its menu under it */
+  .server-switch { margin: 0 auto 0 0; }
+  .conn-pill { min-width: 0; gap: 9px; }
+  .conn-pill > .icon:first-child { display: none; }
+  .conn-pill .conn-chev { margin-left: 2px; }
+  .server-menu { left: 0; transform: none; }
+
+  /* Menu along the top: pinned sites open in a list under Sites, so the bar only holds the screens. */
+  &:where([data-theme='aurora'], [data-theme='console']) {
+    #sidebar { position: relative; z-index: 20; }
+    .nav-sites { display: flex; position: relative; }
+    #nav .nav-more { display: flex; > .icon { display: block; color: inherit; transition: transform 0.15s var(--ease); } &[aria-expanded='true'] > .icon { transform: rotate(180deg); } }
+    .nav-pins { display: none; }
+    .nav-sites.open .nav-pins {
+      position: absolute; top: calc(100% + 8px); left: 0; box-sizing: border-box; min-width: 230px; max-width: 360px; max-height: 60vh; overflow-y: auto; padding: 5px;
+      display: flex; flex-direction: column; gap: 2px; background: var(--panel-solid); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 18px 40px -12px rgba(0, 0, 0, calc(0.75 * var(--shade)));
+    }
+    .nav-pins-title { display: block; padding: 6px 10px 4px; font-size: 12px; color: var(--muted); }
+  }
+
+  /* Sites: names stay whole, and the row's buttons wrap instead of running off the edge. */
+  .site-row td:is(:nth-child(1), :nth-child(2)) { white-space: nowrap; }
+  .site-row td.actions { white-space: normal; min-width: 268px; }
+  .site-row td.actions .btn { margin: 2px 0 2px 4px; }
+
+  /* page headers that wrap keep their buttons on the right */
+  .page-head { justify-content: flex-end; }
+  h2 { white-space: nowrap; }
+  /* section headers: a long path gives way first, then the buttons wrap */
+  .section-head { flex-wrap: wrap; > .muted.mono { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+  .section-head select { width: auto; min-width: 220px; max-width: 100%; }
+
+  /* column counts that leave no card alone on a row */
+  .grid:has(> .stat) { grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); }
+  .grid.traffic-stats { grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); }
+  .grid.host-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); @container (min-width: 1500px) { grid-template-columns: repeat(6, minmax(0, 1fr)); } @container (max-width: 520px) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .grid.services { grid-template-columns: repeat(2, minmax(0, 1fr)); @container (min-width: 900px) { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  /* names and addresses are not split across lines in narrow cards; a long button wraps instead */
+  @container (max-width: 700px) { .host-stats > .stat:not(.gauge) .value { font-size: 19px; } }
+  .stat .stat-action .btn { height: auto; min-height: 26px; max-width: 100%; padding-block: 4px; line-height: 1.3; white-space: normal; }
+  .chat-suggestions .btn { height: auto; line-height: 1.4; }
+  .client-drill .stat .value { font-size: 19px; white-space: nowrap; }
+
+  /* Rows with several buttons turn into blocks when the columns no longer fit (the assistant is open, say).
+     The themes that draw sites their own way at every width are left out of that part. */
+  @container (max-width: 860px) {
+    .table-wrap:has(td.actions .btn + .btn):not(:has(.site-row)) {
+      thead { display: none; }
+      table, tbody { display: block; }
+      tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
+      tr:last-child { border-bottom: 0; }
+      td { display: block; padding: 0; border: 0; min-width: 0; }
+      td.actions { flex: 1 0 100%; min-width: 0; text-align: left; white-space: normal; }
+      td.actions .btn { margin: 3px 6px 3px 0; }
+    }
+  }
+}
+:root:is([data-theme='daylight'], [data-theme='console']) {
+  @container (max-width: 1080px) {
+    .table-wrap:has(.site-row) {
+      thead { display: none; }
+      table, tbody { display: block; }
+      tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+      tr:last-child { border-bottom: 0; }
+      td { display: block; padding: 0; border: 0; min-width: 0; }
+      td:nth-child(3) { margin-right: auto; }
+      td.actions { flex: 1 0 100%; min-width: 0; text-align: left; }
+      td.actions .btn { margin: 3px 6px 3px 0; }
+    }
+  }
+}

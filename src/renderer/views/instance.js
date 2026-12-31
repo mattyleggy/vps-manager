@@ -179,6 +179,9 @@ function bandwidthChart(days) {
 function stat(label, value, sub, fill) {
   const card = h('div', { class: 'card stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), sub && h('div', { class: 'sub' }, sub));
   if (fill != null) {
+    // Themes draw their own gauge from this instead of the bar.
+    card.classList.add('gauge');
+    card.style.setProperty('--v', String(Math.min(100, Math.max(0, Math.round(fill)))));
     const f = h('div');
     f.style.width = `${Math.min(100, Math.max(0, fill)).toFixed(0)}%`;
     card.append(h('div', { class: `bar ${fill > 90 ? 'bad' : fill > 75 ? 'warn' : ''}` }, f));

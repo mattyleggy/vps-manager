@@ -146,7 +146,7 @@ function buildEditor(root, ctx, monaco, site, key) {
 
   // ---------------------------------------------------------------- editor
   const common = {
-    theme: 'vpsm-dark',
+    theme: 'vpsm',
     automaticLayout: true,
     fontFamily: MONO,
     fontSize: 13,

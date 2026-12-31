@@ -470,7 +470,6 @@ app.whenReady().then(async () => {
   await js(`(() => { const box = document.querySelector('.composer textarea'); box.value = 'why is php down?'; t.btn('Send').click(); })()`);
   expect('the mode menu closes after picking, and the pill shows Server', await js(`document.querySelector('.mode-menu').classList.contains('hidden') && document.querySelector('.mode-btn').innerText.trim() === 'Server' && document.querySelector('.composer').classList.contains('server')`));
   await js(`document.head.append(Object.assign(document.createElement('style'), { textContent: '*{animation:none!important;transition:none!important}' })); document.querySelector('.composer .mode-btn').click(); 0`);
-  await wait(500); const img = (await wc.capturePage()).toPNG(); fs.writeFileSync('C:/Users/Matt/AppData/Local/Temp/claude/5dea572f1e40641d/75f12b94-02d7-473d-b216-4c86ba3963ca/scratchpad/menu.png', img);
   await js(`document.querySelector('.composer .mode-btn').click(); 0`);
   expect('a server command is shown in the panel before it runs', await until(`t.askText().includes('Read the php8.3-fpm log') && t.askText().includes('journalctl -u php8.3-fpm -n 50 --no-pager')`), await js(`t.chat()`));
   expect('nothing ran before Run', !ran.some((l) => l.includes('journalctl')), JSON.stringify(ran));
@@ -704,6 +703,61 @@ app.whenReady().then(async () => {
   await until(`t.chat().includes('Nothing to do.')`, 8000);
   const basicTools = modelRequests.length ? modelRequests[0].tools.map((x) => x.name) : [];
   expect('the assistant has no deploy, GitHub or Vultr tools there', basicTools.includes('docker_list') && !basicTools.some((n) => /^(deploy|github|vultr|activity)_/.test(n)) && /basic server/.test(modelRequests[0].system), JSON.stringify(basicTools));
+
+  // ---- themes: picked in Settings, applied at once (page, window buttons), saved, and used from the first paint
+  const bars = [];
+  const setBar = win.setTitleBarOverlay.bind(win);
+  win.setTitleBarOverlay = (o) => (bars.push(o), setBar(o));
+  const pickTheme = (id) => js(`document.querySelector('.theme-option input[value="${id}"]').click()`);
+  const bg = () => js(`getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()`);
+  await js(`t.nav('Settings')`);
+  expect('Settings offers the six themes, with the current one ticked', await until(`document.querySelectorAll('.theme-option').length === 6 && document.querySelector('.theme-option :checked').value === 'original'`, 8000), await js(`t.view()`));
+  const looks = new Set([await bg()]);
+  for (const id of ['daylight', 'aurora', 'console', 'hardware', 'blocks']) {
+    await pickTheme(id);
+    await until(`document.documentElement.dataset.theme === '${id}'`);
+    looks.add(await bg());
+  }
+  await wait(300);
+  expect('each theme restyles the page', looks.size === 6, [...looks].join(' '));
+  expect('and the native window buttons', bars.length === 5 && new Set(bars.map((b) => `${b.color}/${b.height}`)).size === 5, JSON.stringify(bars));
+  const themed = await js(`window.api.invoke('settings:get')`);
+  expect('the choice is saved', themed.data.theme === 'blocks', JSON.stringify(themed.data.theme));
+  await js(`window.api.invoke('settings:save', { theme: 'no-such-theme' })`);
+  expect('an unknown theme is ignored', (await js(`window.api.invoke('settings:get')`)).data.theme === 'blocks');
+  expect('every screen is still in the menu, by name', await js(`['Overview', 'Sites', 'Docker', 'Files', 'Server patches', 'Settings'].every(${inNav})`));
+
+  // ---- pinned sites: in the menu itself down the side, behind an arrow on Sites along the top
+  const seen = (sel) => `!!document.querySelector('#nav ${sel}')?.checkVisibility()`;
+  const press = (key) => js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`);
+  await js(`t.nav('Sites')`);
+  await until(`!!t.btn('Traffic', document.getElementById('view'))`);
+  await js(`t.btn('Traffic', document.getElementById('view')).click()`);
+  await until(`!!t.btn('Pin to menu')`);
+  await js(`t.btn('Pin to menu').click()`);
+  expect('a pinned site is listed in a side menu', (await until(seen('.nav-pin.active'))) && !(await js(seen('.nav-more'))));
+  await js(`t.nav('Settings')`);
+  await until(`document.querySelectorAll('.theme-option').length === 6`);
+  await pickTheme('blocks');
+  expect('blocks: a pinned site shows its letter, not an icon', await until(`((p) => getComputedStyle(p, '::before').content.startsWith('"E"') && !p.querySelector('.icon').checkVisibility())(document.querySelector('.nav-pin'))`), await js(`getComputedStyle(document.querySelector('.nav-pin'), '::before').content`));
+  for (const id of ['aurora', 'console']) {
+    await pickTheme(id);
+    expect(`${id}: pinned sites stay out of the top menu`, (await until(seen('.nav-more'))) && !(await js(seen('.nav-pin'))));
+  }
+  await js(`document.querySelector('.nav-more').click()`);
+  expect('the arrow on Sites lists them', (await js(seen('.nav-pin'))) && (await js(`document.activeElement.className.includes('nav-pin') && document.querySelector('.nav-more').getAttribute('aria-expanded') === 'true'`)));
+  await press('Escape');
+  expect('Escape closes the list', !(await js(seen('.nav-pin'))) && (await js(`document.activeElement.className === 'nav-more'`)));
+  await js(`document.querySelector('.nav-more').click(); document.getElementById('view').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+  expect('and so does a click elsewhere', !(await js(seen('.nav-pin'))));
+  await js(`document.querySelector('.nav-more').click(); document.querySelector('.nav-pin').click()`);
+  expect('picking one opens its traffic and closes the list', (await until(`!!t.btn('Unpin from menu') && t.view().includes('example.com')`)) && !(await js(seen('.nav-pin'))) && (await js(`!!document.querySelector('.nav-sites .active')`)));
+  await js(`t.btn('Unpin from menu').click()`);
+  expect('with nothing pinned the arrow is gone', await until(`!document.querySelector('.nav-more')`));
+  await js(`t.nav('Settings')`);
+  await until(`document.querySelectorAll('.theme-option').length === 6`);
+  await pickTheme('original');
+  expect('and Original comes back', await until(`document.documentElement.dataset.theme === 'original'`) && (await bg()) === '#07080c', await bg());
 
   expect('no console errors', errors.length === 0, JSON.stringify(errors));
   console.log(failures ? `${failures} FAILED` : 'ALL PASSED');

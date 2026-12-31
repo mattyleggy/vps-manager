@@ -364,7 +364,7 @@ export function render(root, ctx) {
   });
   const drawPin = () => {
     pinBtn.textContent = pinned() ? 'Unpin from menu' : 'Pin to menu';
-    pinBtn.title = pinned() ? 'Remove this site from the side menu' : 'Keep this site in the side menu for quick access to its traffic';
+    pinBtn.title = pinned() ? 'Remove this site from the menu' : 'Keep this site in the menu, under Sites, for quick access to its traffic';
     pinBtn.classList.toggle('primary', !pinned());
   };
   drawPin();

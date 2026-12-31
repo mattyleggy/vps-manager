@@ -16,6 +16,7 @@ import * as terminal from './views/terminal.js';
 import * as traffic from './views/traffic.js';
 import * as files from './views/files.js';
 import { serverSwitcher } from './servers.js';
+import { initials } from './initials.js';
 
 const VIEWS = [
   ['overview', 'Overview', overview, 'Monitor'],
@@ -58,6 +59,33 @@ async function loadPins() {
 const openPin = () => (state.view === 'traffic' ? state.pins.find((p) => p.name === state.params.name && p.kind === (state.params.kind || 'site')) : null);
 const viewEl = document.getElementById('view');
 const navEl = document.getElementById('nav');
+
+// A menu down the side lists the pinned sites under Sites. Themes with the menu along the top
+// (Aurora, Console) have no room for that: there an arrow on Sites opens them as a small list.
+let pinsOpen = false;
+function showPins(open, focus) {
+  pinsOpen = open;
+  const el = navEl.querySelector('.nav-sites');
+  if (!el) return;
+  el.classList.toggle('open', open);
+  const more = el.querySelector('.nav-more');
+  more.setAttribute('aria-expanded', String(open));
+  if (focus) (open ? el.querySelector('.nav-pin.active') || el.querySelector('.nav-pin') : more).focus();
+}
+document.addEventListener('pointerdown', (e) => {
+  if (pinsOpen && !e.target.closest('.nav-sites')) showPins(false);
+});
+navEl.addEventListener('keydown', (e) => {
+  if (!pinsOpen) return;
+  const list = [...navEl.querySelectorAll('.nav-pin')];
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    list[(list.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length].focus();
+  } else if (e.key === 'Escape' || e.key === 'Tab') {
+    e.preventDefault();
+    showPins(false, true);
+  }
+});
 
 // ---- "Deployments" count in the menu ----
 // The main process polls the server and sends the count (it also drives the taskbar button);
@@ -108,24 +136,25 @@ function renderNav() {
       items.push(h('div', { class: 'nav-group' }, g));
     }
     const active = id === state.view || (!pin && SUBPAGES[state.view] && SUBPAGES[state.view][2] === id);
-    items.push(
-      h('button', { class: active ? 'active' : '', onclick: () => go(id, true) }, icon(id), h('span', { class: 'nav-label' }, label), id === 'activity' && countBadge)
-    );
-    // Pinned sites sit right under Sites, in the Network group.
-    if (id === 'domains' && state.conn.connected) {
-      for (const p of state.pins) {
-        items.push(
-          h(
-            'button',
-            { class: `nav-pin ${p === pin ? 'active' : ''}`, title: `${p.name}: recent traffic`, onclick: () => go('traffic', true, { name: p.name, kind: p.kind }) },
-            icon('traffic', 16),
-            h('span', { class: 'nav-label' }, p.name)
-          )
-        );
-      }
+    const item = h('button', { class: `nav-${id} ${active ? 'active' : ''}`, title: label, onclick: () => go(id, true) }, icon(id), h('span', { class: 'nav-label' }, label), id === 'activity' && countBadge);
+    if (id !== 'domains' || !state.conn.connected || !state.pins.length) {
+      items.push(item);
+      continue;
     }
+    const letters = initials(state.pins.map((p) => p.name)); // shown by Blocks, whose menu has no names
+    const pins = state.pins.map((p, i) =>
+      h(
+        'button',
+        { class: `nav-pin ${p === pin ? 'active' : ''}`, 'data-letters': letters[i], title: `${p.name}: recent traffic`, onclick: () => go('traffic', true, { name: p.name, kind: p.kind }) },
+        icon('traffic', 16),
+        h('span', { class: 'nav-label' }, p.name)
+      )
+    );
+    const more = h('button', { class: 'nav-more', title: 'Pinned sites', 'aria-label': 'Pinned sites', 'aria-expanded': 'false', onclick: () => showPins(!pinsOpen, true) }, icon('chevron', 12));
+    items.push(h('div', { class: 'nav-sites' }, item, more, h('div', { class: 'nav-pins' }, h('div', { class: 'nav-pins-title' }, 'Pinned sites'), pins)));
   }
   navEl.replaceChildren(...items);
+  if (pinsOpen) showPins(true);
   switcher.render();
 }
 
@@ -143,6 +172,7 @@ function go(id, fromNav = false, params) {
   }
   if (params !== undefined || id !== state.view) state.params = params || {};
   state.view = id;
+  pinsOpen = false;
   renderNav();
   // Each render gets a fresh root, so a slow render of a view the user has left can't paint over the new one.
   const root = h('div');

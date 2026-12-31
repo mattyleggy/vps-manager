@@ -1,5 +1,6 @@
 import { h, api, act, button, badge, confirm, field, input, select, pageHead, load, toast } from '../ui.js';
 import { connectTo } from '../servers.js';
+import { THEME_EVENT } from '../editor-colors.js';
 
 const target = (x) => `${x.username || 'root'}@${x.host}${Number(x.port) && Number(x.port) !== 22 ? `:${x.port}` : ''}`;
 
@@ -40,6 +41,42 @@ function serverList(s, ctx, editingId) {
     h('div', { class: 'section-head' }, h('h2', null, 'Servers'), h('span', { class: 'spacer' }), button('Add server', () => ctx.go('settings', false, { server: 'new' }), 'small')),
     rows.length ? h('div', { class: 'server-rows' }, rows) : h('div', { class: 'muted' }, 'No servers yet. Fill in the connection below to add your first.'),
     rows.length > 1 && h('div', { class: 'hint muted section' }, 'The app is connected to one server at a time. Switch from here or from the server pill in the top bar.')
+  );
+}
+
+/** One option per theme, each with a small drawing in its colours. Picking one applies it at once. */
+function themePicker(s) {
+  const pick = async (id, box) => {
+    const before = document.documentElement.dataset.theme;
+    const show = (theme) => {
+      document.documentElement.dataset.theme = theme;
+      window.dispatchEvent(new Event(THEME_EVENT));
+    };
+    show(id);
+    try {
+      await api('settings:save', { theme: id });
+    } catch (e) {
+      show(before);
+      box.checked = false;
+      toast(e.message, 'error');
+    }
+  };
+  return h(
+    'div',
+    { class: 'themes', role: 'radiogroup', 'aria-label': 'Theme' },
+    s.themes.map((t) => {
+      const box = h('input', { type: 'radio', name: 'theme', value: t.id, checked: t.id === s.theme });
+      box.addEventListener('change', () => pick(t.id, box));
+      const [page, panel, accent, ink] = t.swatch;
+      return h(
+        'label',
+        { class: 'theme-option' },
+        box,
+        h('span', { class: `theme-swatch swatch-${t.id}`, style: `--p:${page};--q:${panel};--a:${accent};--i:${ink}`, 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')),
+        h('span', { class: 'theme-name' }, t.name),
+        h('span', { class: 'hint muted' }, t.note)
+      );
+    })
   );
 }
 
@@ -159,6 +196,7 @@ export function render(root, ctx) {
         ),
         known && h('div', { class: 'hint muted mono section' }, `Trusted host key: ${known}`)
       ),
+      h('div', { class: 'card section appearance' }, h('div', { class: 'section-head' }, h('h2', null, 'Appearance')), themePicker(s)),
       h(
         'div',
         { class: 'card section' },

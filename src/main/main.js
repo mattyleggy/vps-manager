@@ -6,6 +6,7 @@ const fs = require('fs');
 const { StringDecoder } = require('string_decoder');
 
 const store = require('./store');
+const { theme } = require('./themes');
 const { Ssh, ops, newOp, planning } = require('./ssh');
 const { validate } = require('./schema');
 const defineActions = require('./actions');
@@ -287,6 +288,7 @@ const handlers = {
   'settings:save': async (patch) => {
     store.update(patch);
     if (patch && patch.app) syncLoginItem();
+    if (patch && patch.theme) applyWindowTheme();
     // The connected server's own settings changed: what the app offers on it may have too.
     if (patch && patch.connection && ssh.connected && ssh.info.serverId === store.connection().id) {
       const basic = await isBasic(store.connection());
@@ -519,7 +521,16 @@ function createTray() {
   tray.on('click', showWindow);
 }
 
+/** The page restyles itself; the native window buttons over its top bar have to be told. */
+function applyWindowTheme() {
+  if (!win || win.isDestroyed()) return;
+  const t = theme(store.get().theme);
+  win.setTitleBarOverlay(t.bar);
+  win.setBackgroundColor(t.frame);
+}
+
 function createWindow() {
+  const look = theme(store.get().theme);
   const startHidden = store.get().app.startHidden && process.argv.includes(HIDDEN_ARG);
   win = new BrowserWindow({
     show: !startHidden,
@@ -527,13 +538,13 @@ function createWindow() {
     height: 860,
     minWidth: 980,
     minHeight: 620,
-    backgroundColor: '#07080c',
+    backgroundColor: look.frame,
     title: 'VPS Manager',
     icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
     // No native title bar: the app draws its own top bar (#titlebar) and Windows overlays
     // just the minimise / maximise / close buttons on its right-hand end.
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#07080c', symbolColor: '#a9b1c6', height: 48 },
+    titleBarOverlay: look.bar,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -542,7 +553,7 @@ function createWindow() {
     },
   });
   Menu.setApplicationMenu(null);
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { query: { theme: look.id } });
   // The UI is local-only: never navigate away or open child windows.
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // Links in the config editor's help (the nginx documentation) open in the user's browser.

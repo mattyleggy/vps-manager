@@ -3,6 +3,7 @@
 // tags, so it needs no bundler and works under the page's script-src 'self' policy.
 import { api } from './ui.js';
 import { registerNginx } from './nginx-lang.js';
+import { defineEditorTheme, THEME_EVENT } from './editor-colors.js';
 
 const BASE = new URL('../../node_modules/monaco-editor/min/', import.meta.url).href;
 let loading = null;
@@ -38,6 +39,8 @@ export function loadMonaco() {
       },
     };
     registerNginx(monaco);
+    defineEditorTheme(monaco);
+    window.addEventListener(THEME_EVENT, () => defineEditorTheme(monaco));
     window.monaco = monaco;
     return monaco;
   })();

@@ -3,6 +3,9 @@ import { h, api, act, button, badge, pageHead, load, fmtBytes, fmtDuration } fro
 function stat(label, value, sub, pct, action) {
   const card = h('div', { class: 'card stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), sub && h('div', { class: 'sub' }, sub));
   if (pct != null) {
+    // Themes draw their own gauge from this instead of the bar.
+    card.classList.add('gauge');
+    card.style.setProperty('--v', String(Math.min(100, Math.max(0, Math.round(pct)))));
     const fill = h('div');
     fill.style.width = `${Math.min(100, Math.max(0, pct)).toFixed(0)}%`;
     card.append(h('div', { class: `bar ${pct > 90 ? 'bad' : pct > 75 ? 'warn' : ''}` }, fill));
@@ -39,7 +42,7 @@ export function render(root, ctx) {
       s.rebootRequired && h('div', { class: 'warn-box' }, 'A reboot is required to finish installing updates.'),
       h(
         'div',
-        { class: 'grid' },
+        { class: 'grid host-stats' },
         stat('Server', s.hostname, s.os),
         stat('Uptime', fmtDuration(s.uptime), `kernel ${s.kernel}`),
         stat('Load', s.load[0].toFixed(2), `${s.cpus} vCPU · 5m ${s.load[1].toFixed(2)} · 15m ${s.load[2].toFixed(2)}`, (s.load[0] / s.cpus) * 100),
@@ -53,7 +56,7 @@ export function render(root, ctx) {
         h('div', { class: 'section-head' }, h('h2', null, 'Services')),
         h(
           'div',
-          { class: 'grid' },
+          { class: 'grid services' },
           h('div', { class: 'card' }, svc('nginx', 'nginx'), h('div', { class: 'sub muted' }, s.versions.nginx || 'not installed')),
           h('div', { class: 'card' }, svc('docker', 'Docker'), h('div', { class: 'sub muted' }, s.versions.docker || 'not installed')),
           !ctx.conn.basic && h('div', { class: 'card' }, svc('deploy-agent', 'Deploy agent'), h('div', { class: 'sub muted' }, 'GitHub webhook receiver')),

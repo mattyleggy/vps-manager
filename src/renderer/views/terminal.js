@@ -1,4 +1,5 @@
 import { h, api, button, icon } from '../ui.js';
+import { terminalTheme, THEME_EVENT } from '../editor-colors.js';
 
 // The terminal panel: an interactive shell on the server, docked under the current screen.
 // Ctrl+` shows or hides it (VS Code's shortcut). Hiding keeps the shell running; Close ends it.
@@ -64,20 +65,7 @@ async function ensureTerm() {
     lineHeight: 1.15,
     scrollback: 5000,
     allowProposedApi: false,
-    theme: {
-      background: '#090a0f',
-      foreground: '#cdd3e4',
-      cursor: '#a99dff',
-      selectionBackground: 'rgba(124, 108, 255, 0.35)',
-      black: '#1b1e29', brightBlack: '#5d6379',
-      red: '#f87171', brightRed: '#fca5a5',
-      green: '#34d399', brightGreen: '#6ee7b7',
-      yellow: '#fbbf24', brightYellow: '#fcd34d',
-      blue: '#7c9cff', brightBlue: '#a5b8ff',
-      magenta: '#a99dff', brightMagenta: '#c4b5fd',
-      cyan: '#3ec5ff', brightCyan: '#7dd8ff',
-      white: '#c3c8d8', brightWhite: '#eceef6',
-    },
+    theme: terminalTheme(),
   });
   s.fit = new FitAddon();
   term.loadAddon(s.fit);
@@ -100,6 +88,10 @@ async function ensureTerm() {
   });
   term.open(s.els.screen);
   s.term = term;
+  window.addEventListener(THEME_EVENT, () => {
+    term.options.theme = terminalTheme();
+    fit(); // the panel's size and padding can differ between themes
+  });
 }
 
 /** Start a new shell on the server (the old one, if any, has ended). */

@@ -236,7 +236,7 @@ export function render(root, ctx) {
         button(label, (b) => act(b, () => api(channel, payload), okMsg).then(ctx.refresh), `small ${cls || ''}`);
       return h(
         'tr',
-        null,
+        { class: `site-row ${site.enabled ? '' : 'site-off'}` },
         h(
           'td',
           null,

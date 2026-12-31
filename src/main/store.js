@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { app, safeStorage } = require('electron');
 const { check } = require('./validate');
+const themes = require('./themes');
 
 // One entry per server the app can connect to; activeServer is the one it is (or will be) connected to.
 const SERVER = { id: '', name: '', host: '', port: 22, username: 'root', authType: 'key', keyPath: '', secretEnc: '', publicIp: '', profile: 'auto' };
@@ -21,6 +22,7 @@ const DEFAULTS = {
   // Sites pinned to the menu, per server (host:port) -> [{ name, kind }].
   pins: {},
   certEmail: '',
+  theme: 'original',
   ai: { keyEnc: '' },
   github: { tokenEnc: '' },
   vultr: { keyEnc: '' },
@@ -113,7 +115,7 @@ module.exports = {
   getPublic() {
     const s = load();
     const conn = active();
-    return { connection: publicServer(conn), servers: s.servers.map(publicServer), activeServer: conn.id, certEmail: s.certEmail, hostKeys: s.hostKeys, ai: { hasKey: !!s.ai.keyEnc }, github: { hasToken: !!s.github.tokenEnc }, vultr: { hasKey: !!s.vultr.keyEnc, fromEnv: !s.vultr.keyEnc && !!process.env.VULTR_API_KEY }, app: { ...s.app } };
+    return { connection: publicServer(conn), servers: s.servers.map(publicServer), activeServer: conn.id, certEmail: s.certEmail, theme: themes.theme(s.theme).id, themes: themes.list(), hostKeys: s.hostKeys, ai: { hasKey: !!s.ai.keyEnc }, github: { hasToken: !!s.github.tokenEnc }, vultr: { hasKey: !!s.vultr.keyEnc, fromEnv: !s.vultr.keyEnc && !!process.env.VULTR_API_KEY }, app: { ...s.app } };
   },
   /**
    * patch.connection: fields of the active server, or of patch.connection.id when given.
@@ -123,6 +125,7 @@ module.exports = {
     const s = load();
     if (patch.connection) applyServer(server(patch.connection.id), patch.connection);
     if (patch.certEmail !== undefined) s.certEmail = String(patch.certEmail).trim();
+    if (patch.theme !== undefined && themes.isTheme(patch.theme)) s.theme = patch.theme;
     // patch.ai.key: '' = remove the saved Anthropic API key, string = replace it.
     if (patch.ai && patch.ai.key !== undefined) s.ai.keyEnc = encrypt(String(patch.ai.key).trim());
     if (patch.github && patch.github.token !== undefined) s.github.tokenEnc = encrypt(String(patch.github.token).trim());
