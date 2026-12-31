@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VPS Manager: Console</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <strong>vps</strong>
+      <nav aria-label="Main">
+        <a href="#overview"><u>1</u> overview</a>
+        <span><u>2</u> instance</span>
+        <span><u>3</u> deploys<em>*</em></span>
+        <a href="#sites"><u>4</u> sites</a>
+        <span><u>5</u> dns</span>
+        <span><u>6</u> docker</span>
+        <span><u>7</u> files</span>
+        <span><u>8</u> repos</span>
+        <span><u>9</u> patches</span>
+      </nav>
+      <button type="button" class="host"><i class="ok">●</i> production <span>root@203.0.113.10</span> ▾</button>
+      <div class="caption" aria-hidden="true"><i>&#xE921;</i><i>&#xE922;</i><i>&#xE8BB;</i></div>
+    </header>
+
+    <main>
+      <!-- ============================== Overview -->
+      <section class="view" id="overview">
+        <section class="box req">
+          <h2>requests</h2>
+          <p class="corner"><b>23</b>/min <b>1,260</b>/hour <b class="bad">6%</b> errors</p>
+          <pre class="graph" role="img" aria-label="Requests per minute over the last hour, between 6 and 32">                                                                                                                                                                              ▁▄              
+              ▄ ▄   ▆   ▄▃▄                               ▁▁                                                                                                      ▁  ▄ ▁  ▂▂ ███    ▆ ▄▅      
+             ██ █▇▂██▁ ▇███▄▂▁ ▁ ▄ ▆           ▃ ▇    ▆ ▃ ██▆▄  ▂ ▃ ▁                                                                                          ▄▇ █ ▇███▃███▅███▅█▄▇█▁██ ▄▁ ▅ 
+    ▄ █ ▄▂ ▃▅██▇██████▆███████▇█▅█▂█▂▃▆▄▅▇▅ ▆▂▂███  ▁▄█▇███████▅█▂█▁█▄▂                                                                                      ▅ ██▆██████████████████████▅██▆█ 
+    █▁████▇████████████████████████████████▇███████████████████████████ ▃▇                                                                            ▁   ▇▆▅████████████████████████████████▇
+ ▄▁▁███████████████████████████████████████████████████████████████████▆██▆   ▃                                                                     ▆ █▇ █████████████████████████████████████
+▃██████████████████████████████████████████████████████████████████████████▄▅▆█▇ ▂                                                         ▁      ▁ █▆████████████████████████████████████████
+██████████████████████████████████████████████████████████████████████████████████  ▄▄                         ▅▂ ▂▃▂▁ ▄▆ ▇▅▂▅    ▂      █ █    ▂▄█▃██████████████████████████████████████████
+███████████████████████████████████████████████████████████████████████████████████ ██   ▆▁  ▂▁         ▅  ▇▂  ██▇████▁██▁████▅▂▂▃█▃▇▁▂ ▁███▇▇▄▅██████████████████████████████████████████████
+██████████████████████████████████████████████████████████████████████████████████████▃▅ ██ ▁██▅ ▇▅█ ▄▄▂█▄▇██▇▅████████████████████████▇██████████████████████████████████████████████████████
+███████████████████████████████████████████████████████████████████████████████████████████▆████▅███▇█████████████████████████████████████████████████████████████████████████████████████████
+██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████</pre>
+          <p class="axis"><span>22:15</span><span>22:30</span><span>22:45</span><span>23:00</span><span>now</span></p>
+        </section>
+
+        <section class="box sys">
+          <h2>prod-01</h2>
+          <dl>
+            <dt>os</dt><dd>Ubuntu 24.04.3 LTS</dd>
+            <dt>kernel</dt><dd>6.8.0-90-generic</dd>
+            <dt>uptime</dt><dd>12d 7h</dd>
+            <dt>address</dt><dd>203.0.113.10</dd>
+          </dl>
+          <div class="meter"><span>load</span><span class="bar" style="--v: 28%"></span><b>1.12</b></div>
+          <div class="meter"><span>mem</span><span class="bar" style="--v: 61%"></span><b>61%</b></div>
+          <div class="meter"><span>disk</span><span class="bar" style="--v: 79%"></span><b class="warn">79%</b></div>
+        </section>
+
+        <section class="box procs">
+          <h2>containers</h2>
+          <p class="corner">7, sorted by <b>cpu</b></p>
+          <table>
+            <thead><tr><th>name</th><th>image</th><th class="n">cpu</th><th class="n">mem</th><th>state</th></tr></thead>
+            <tbody>
+              <tr class="sel"><td>shop-web-1</td><td>shop-web:latest</td><td class="n">18.2</td><td class="n">412M</td><td><i class="ok">●</i> up 21m</td></tr>
+              <tr><td>api-app-1</td><td>api-app:latest</td><td class="n">9.7</td><td class="n">288M</td><td><i class="ok">●</i> up 2h</td></tr>
+              <tr><td>api-postgres-1</td><td>postgres:18</td><td class="n">3.1</td><td class="n">640M</td><td><i class="ok">●</i> up 12d</td></tr>
+              <tr><td>shop-worker-1</td><td>shop-web:latest</td><td class="n">1.4</td><td class="n">196M</td><td><i class="ok">●</i> up 21m</td></tr>
+              <tr><td>shop-redis-1</td><td>redis:8-alpine</td><td class="n">0.3</td><td class="n">24M</td><td><i class="ok">●</i> up 12d</td></tr>
+              <tr class="warn"><td>uptime-kuma</td><td>uptime-kuma:2</td><td class="n">0.0</td><td class="n">0M</td><td><i>▲</i> restarting</td></tr>
+              <tr class="off"><td>old-minio</td><td>minio/minio</td><td class="n">0.0</td><td class="n">0M</td><td>○ exited 3w</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section class="box deploys">
+          <h2>deploys</h2>
+          <p class="live"><b>▶ shop</b> building <span class="spin"></span> 0m 42s</p>
+          <ul>
+            <li><i class="ok">✓</i> 21m <b>shop</b> <code>a41f9c0</code> retry failed payment intents once</li>
+            <li><i class="ok">✓</i> 2h <b>api</b> <code>7be02d1</code> rate limiting on search</li>
+            <li><i class="ok">✓</i> 8h <b>blog</b> <code>c9921ab</code> what we changed in 4.0</li>
+            <li class="bad"><i>✗</i> 14h <b>api</b> <code>03dd71c</code> bump laravel to 13.2</li>
+            <li><i class="ok">✓</i> 1d <b>shop</b> <code>e6640f1</code> fix cart badge flicker</li>
+          </ul>
+        </section>
+
+        <section class="box svc">
+          <h2>services</h2>
+          <ul>
+            <li><i class="ok">●</i> nginx <span>1.24.0</span></li>
+            <li><i class="ok">●</i> docker <span>28.5.1</span></li>
+            <li><i class="ok">●</i> deploy-agent <span>:9321</span></li>
+            <li><i class="ok">●</i> ufw <span>active</span></li>
+            <li><i class="ok">●</i> certbot <span>2.9.0</span></li>
+            <li><i class="ok">●</i> ssh <span>:22</span></li>
+          </ul>
+        </section>
+
+        <section class="box log">
+          <h2>access.log</h2>
+          <p class="corner">following</p>
+          <pre><time>23:05:06</time> <b class="ok">200</b> GET  /checkout                     66.249.66.1    Googlebot
+<time>23:04:45</time> <b class="ok">200</b> GET  /_next/static/chunks/main.js  145.97.20.11   Safari
+<time>23:04:24</time> <b class="warn">404</b> GET  /wp-login.php                 185.220.101.4  python-requests
+<time>23:04:03</time> <b class="ok">200</b> POST /api/search?q=linen           81.2.69.142    Chrome
+<time>23:03:42</time> <b class="ok">200</b> GET  /products/linen-shirt         2.125.160.216  Safari
+<time>23:03:21</time> <b class="bad">502</b> GET  /cart                         104.28.7.19    Chrome
+<time>23:03:00</time> <b class="ok">200</b> GET  /                             81.2.69.142    Chrome
+<time>23:02:39</time> <b class="ok">200</b> GET  /collections/autumn           145.97.20.11   Safari
+<time>23:02:18</time> <b class="ok">301</b> GET  /shop                         52.167.144.9   bingbot
+<time>23:01:57</time> <b class="ok">200</b> GET  /products/wool-throw          81.2.69.142    Chrome
+<time>23:01:36</time> <b class="ok">200</b> GET  /favicon.ico                  2.125.160.216  Safari</pre>
+        </section>
+      </section>
+
+      <!-- ============================== Sites -->
+      <section class="view" id="sites">
+        <section class="box list">
+          <h2>sites</h2>
+          <p class="corner">2 of 5</p>
+          <ol>
+            <li><i class="ok">●</i><b>acme-shop.com</b><span>:3000</span><span>63d</span></li>
+            <li class="sel"><i class="warn">●</i><b>api.acme-shop.com</b><span>:8001</span><span class="warn">11d</span></li>
+            <li><i class="ok">●</i><b>blog.acme-shop.com</b><span>files</span><span>70d</span></li>
+            <li><i class="ok">●</i><b>ws.acme-shop.com</b><span>:3000 :3101</span><span>63d</span></li>
+            <li class="off"><i>○</i><b>old-landing</b><span>files</span><span>http</span></li>
+          </ol>
+        </section>
+        <section class="box detail">
+          <h2>api.acme-shop.com</h2>
+          <dl>
+            <dt>status</dt><dd><i class="ok">●</i> enabled, deploys on push from <b>acme/shop-api</b></dd>
+            <dt>dns</dt><dd><i class="ok">●</i> 203.0.113.10, points here</dd>
+            <dt>cert</dt><dd class="warn">▲ expires in 11 days, on 9 Jan 2027</dd>
+            <dt>traffic</dt><dd><span class="spark">▁▂▂▃▃▄▄▄▄▄▅▄▆▆▆▇▇███▆▆▅▅▅▅▄▄▃▃▂▂▂▁▁▃▃▄▅▄</span> 9/min</dd>
+          </dl>
+          <p class="keys"><button type="button"><u>c</u> renew certificate</button><button type="button"><u>e</u> edit</button><button type="button"><u>t</u> traffic</button><button type="button"><u>p</u> point dns here</button><button type="button"><u>x</u> disable</button><button type="button" class="bad"><u>D</u> delete</button></p>
+        </section>
+        <section class="box conf">
+          <h2>/etc/nginx/sites-available/api.acme-shop.com</h2>
+          <pre><s> 1</s><b>server</b> {
+<s> 2</s>    <i>listen</i> 443 ssl http2;
+<s> 3</s>    <i>server_name</i> api.acme-shop.com;
+<s> 4</s>
+<s> 5</s>    <i>ssl_certificate</i>     /etc/letsencrypt/live/api.acme-shop.com/fullchain.pem;
+<s> 6</s>    <i>ssl_certificate_key</i> /etc/letsencrypt/live/api.acme-shop.com/privkey.pem;
+<s> 7</s>    <i>client_max_body_size</i> 100m;
+<s> 8</s>
+<s> 9</s>    <b>location</b> / {
+<s>10</s>        <i>proxy_pass</i> <em>http://127.0.0.1:8001</em>;
+<s>11</s>        <i>proxy_set_header</i> Host <var>$host</var>;
+<s>12</s>        <i>proxy_set_header</i> X-Real-IP <var>$remote_addr</var>;
+<s>13</s>        <i>proxy_set_header</i> X-Forwarded-Proto <var>$scheme</var>;
+<s>14</s>        <i>proxy_read_timeout</i> 60s;
+<s>15</s>    }
+<s>16</s>}</pre>
+        </section>
+      </section>
+    </main>
+
+    <footer>
+      <label><b>ask ›</b><input type="text" placeholder="why does uptime-kuma keep restarting?" /></label>
+      <p><u>n</u> new site <u>d</u> deploy <u>l</u> logs <u>`</u> terminal <u>/</u> filter <u>?</u> help</p>
+    </footer>
+  </body>
+</html>

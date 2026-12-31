@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VPS Manager: Daylight</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7" /></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></symbol>
+      <symbol id="i-dns" viewBox="0 0 24 24"><path d="M12 3v5M12 8H6a1 1 0 0 0-1 1v5M12 8h6a1 1 0 0 1 1 1v5M12 8v6M3 14h4v4H3zM10 14h4v4h-4zM17 14h4v4h-4z" /></symbol>
+      <symbol id="i-docker" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" /></symbol>
+      <symbol id="i-files" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20" /></symbol>
+      <symbol id="i-instance" viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l4-5 3 3 5-7" /></symbol>
+      <symbol id="i-overview" viewBox="0 0 24 24"><path d="M4 3h5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM15 3h5a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM15 12h5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM4 16h5a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8M21 3v5h-5" /></symbol>
+      <symbol id="i-repo" viewBox="0 0 24 24"><path d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5zM9 12l2 2 4-4" /></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 9l3 3-3 3M12 15h5" /></symbol>
+      <symbol id="i-updown" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4M8 15l4 4 4-4" /></symbol>
+    </svg>
+    <aside class="side">
+      <div class="brand"><img src="../../build/icon.png" alt="" width="26" height="26" />VPS Manager</div>
+      <button class="server" type="button">
+        <span class="led"></span>
+        <span class="server-text"><b>Production</b><small>root@203.0.113.10</small></span>
+        <svg class="i"><use href="#i-updown" /></svg>
+      </button>
+      <nav aria-label="Main">
+        <a href="#overview"><svg class="i"><use href="#i-overview" /></svg>Overview</a>
+        <span><svg class="i"><use href="#i-instance" /></svg>Instance</span>
+        <span><svg class="i"><use href="#i-activity" /></svg>Deployments<em>1</em></span>
+        <h2>Network</h2>
+        <a href="#sites"><svg class="i"><use href="#i-globe" /></svg>Sites</a>
+        <span><svg class="i"><use href="#i-dns" /></svg>DNS</span>
+        <h2>Apps</h2>
+        <span><svg class="i"><use href="#i-docker" /></svg>Docker</span>
+        <span><svg class="i"><use href="#i-files" /></svg>Files</span>
+        <span><svg class="i"><use href="#i-bolt" /></svg>Auto-deploy</span>
+        <h2>Security</h2>
+        <span><svg class="i"><use href="#i-repo" /></svg>Repositories</span>
+        <span><svg class="i"><use href="#i-shield" /></svg>Server patches<em class="quiet">3</em></span>
+      </nav>
+      <span class="side-foot"><svg class="i"><use href="#i-settings" /></svg>Settings</span>
+    </aside>
+
+    <header class="top">
+      <label class="search"><svg class="i"><use href="#i-search" /></svg><input type="search" placeholder="Search sites, containers, files" /><kbd>Ctrl K</kbd></label>
+      <button class="btn" type="button"><svg class="i"><use href="#i-terminal" /></svg>Terminal</button>
+      <div class="caption" aria-hidden="true"><i>&#xE921;</i><i>&#xE922;</i><i>&#xE8BB;</i></div>
+    </header>
+
+    <main>
+      <!-- ============================== Overview -->
+      <section class="view" id="overview">
+        <div class="head">
+          <div>
+            <h1>prod-01 <span class="state">Healthy</span></h1>
+            <p>Ubuntu 24.04.3 LTS, up 12 days 7 hours</p>
+          </div>
+          <button class="btn" type="button"><svg class="i"><use href="#i-refresh" /></svg>Refresh</button>
+          <button class="btn primary" type="button">Launch from GitHub</button>
+        </div>
+
+        <article class="card traffic">
+          <header>
+            <div>
+              <h3>Requests</h3>
+              <p class="figure">1,260 <small>in the last hour</small></p>
+            </div>
+            <dl>
+              <div><dt>Right now</dt><dd>23 / min</dd></div>
+              <div><dt>Visitors</dt><dd>214</dd></div>
+              <div><dt>Errors</dt><dd class="bad">6%</dd></div>
+            </dl>
+          </header>
+          <svg class="chart" viewBox="0 0 800 170" preserveAspectRatio="none" role="img" aria-label="Requests per minute over the last hour, between 6 and 32">
+            <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f62ff" stop-opacity=".22" /><stop offset="1" stop-color="#1f62ff" stop-opacity="0" /></linearGradient></defs>
+            <path class="grid" d="M0 42H800M0 85H800M0 128H800" />
+            <path d="M0 97.3C8.3 97.3 8.3 69.0 16.7 69.0C25.0 69.0 25.0 64.2 33.3 64.2C41.7 64.2 41.7 58.7 50.0 58.7C58.3 58.7 58.3 24.6 66.7 24.6C75.0 24.6 75.0 43.5 83.3 43.5C91.7 43.5 91.7 24.1 100.0 24.1C108.3 24.1 108.3 43.8 116.7 43.8C125.0 43.8 125.0 45.7 133.3 45.7C141.7 45.7 141.7 55.1 150.0 55.1C158.3 55.1 158.3 66.4 166.7 66.4C175.0 66.4 175.0 60.9 183.3 60.9C191.7 60.9 191.7 58.0 200.0 58.0C208.3 58.0 208.3 39.1 216.7 39.1C225.0 39.1 225.0 30.2 233.3 30.2C241.7 30.2 241.7 54.0 250.0 54.0C258.3 54.0 258.3 35.1 266.7 35.1C275.0 35.1 275.0 52.0 283.3 52.0C291.7 52.0 291.7 71.6 300.0 71.6C308.3 71.6 308.3 76.1 316.7 76.1C325.0 76.1 325.0 81.2 333.3 81.2C341.7 81.2 341.7 118.8 350.0 118.8C358.3 118.8 358.3 136.7 366.7 136.7C375.0 136.7 375.0 129.3 383.3 129.3C391.7 129.3 391.7 125.5 400.0 125.5C408.3 125.5 408.3 127.7 416.7 127.7C425.0 127.7 425.0 121.8 433.3 121.8C441.7 121.8 441.7 130.5 450.0 130.5C458.3 130.5 458.3 125.3 466.7 125.3C475.0 125.3 475.0 121.3 483.3 121.3C491.7 121.3 491.7 119.6 500.0 119.6C508.3 119.6 508.3 112.4 516.7 112.4C525.0 112.4 525.0 118.6 533.3 118.6C541.7 118.6 541.7 107.2 550.0 107.2C558.3 107.2 558.3 123.9 566.7 123.9C575.0 123.9 575.0 103.1 583.3 103.1C591.7 103.1 591.7 119.7 600.0 119.7C608.3 119.7 608.3 109.5 616.7 109.5C625.0 109.5 625.0 93.8 633.3 93.8C641.7 93.8 641.7 82.8 650.0 82.8C658.3 82.8 658.3 66.5 666.7 66.5C675.0 66.5 675.0 48.4 683.3 48.4C691.7 48.4 691.7 38.6 700.0 38.6C708.3 38.6 708.3 41.0 716.7 41.0C725.0 41.0 725.0 23.7 733.3 23.7C741.7 23.7 741.7 32.2 750.0 32.2C758.3 32.2 758.3 37.2 766.7 37.2C775.0 37.2 775.0 29.2 783.3 29.2C791.7 29.2 791.7 43.2 800.0 43.2V170H0Z" fill="url(#fade)" />
+            <path class="line" d="M0 97.3C8.3 97.3 8.3 69.0 16.7 69.0C25.0 69.0 25.0 64.2 33.3 64.2C41.7 64.2 41.7 58.7 50.0 58.7C58.3 58.7 58.3 24.6 66.7 24.6C75.0 24.6 75.0 43.5 83.3 43.5C91.7 43.5 91.7 24.1 100.0 24.1C108.3 24.1 108.3 43.8 116.7 43.8C125.0 43.8 125.0 45.7 133.3 45.7C141.7 45.7 141.7 55.1 150.0 55.1C158.3 55.1 158.3 66.4 166.7 66.4C175.0 66.4 175.0 60.9 183.3 60.9C191.7 60.9 191.7 58.0 200.0 58.0C208.3 58.0 208.3 39.1 216.7 39.1C225.0 39.1 225.0 30.2 233.3 30.2C241.7 30.2 241.7 54.0 250.0 54.0C258.3 54.0 258.3 35.1 266.7 35.1C275.0 35.1 275.0 52.0 283.3 52.0C291.7 52.0 291.7 71.6 300.0 71.6C308.3 71.6 308.3 76.1 316.7 76.1C325.0 76.1 325.0 81.2 333.3 81.2C341.7 81.2 341.7 118.8 350.0 118.8C358.3 118.8 358.3 136.7 366.7 136.7C375.0 136.7 375.0 129.3 383.3 129.3C391.7 129.3 391.7 125.5 400.0 125.5C408.3 125.5 408.3 127.7 416.7 127.7C425.0 127.7 425.0 121.8 433.3 121.8C441.7 121.8 441.7 130.5 450.0 130.5C458.3 130.5 458.3 125.3 466.7 125.3C475.0 125.3 475.0 121.3 483.3 121.3C491.7 121.3 491.7 119.6 500.0 119.6C508.3 119.6 508.3 112.4 516.7 112.4C525.0 112.4 525.0 118.6 533.3 118.6C541.7 118.6 541.7 107.2 550.0 107.2C558.3 107.2 558.3 123.9 566.7 123.9C575.0 123.9 575.0 103.1 583.3 103.1C591.7 103.1 591.7 119.7 600.0 119.7C608.3 119.7 608.3 109.5 616.7 109.5C625.0 109.5 625.0 93.8 633.3 93.8C641.7 93.8 641.7 82.8 650.0 82.8C658.3 82.8 658.3 66.5 666.7 66.5C675.0 66.5 675.0 48.4 683.3 48.4C691.7 48.4 691.7 38.6 700.0 38.6C708.3 38.6 708.3 41.0 716.7 41.0C725.0 41.0 725.0 23.7 733.3 23.7C741.7 23.7 741.7 32.2 750.0 32.2C758.3 32.2 758.3 37.2 766.7 37.2C775.0 37.2 775.0 29.2 783.3 29.2C791.7 29.2 791.7 43.2 800.0 43.2" />
+          </svg>
+          <div class="axis"><span>22:15</span><span>22:30</span><span>22:45</span><span>23:00</span><span>Now</span></div>
+        </article>
+
+        <div class="split">
+          <article class="card">
+            <h3>Capacity</h3>
+            <div class="cap"><span>Load</span><b>1.12</b><meter-bar style="--v: 28%"></meter-bar><small>28% of 4 vCPU</small></div>
+            <div class="cap"><span>Memory</span><b>61%</b><meter-bar style="--v: 61%"></meter-bar><small>4.9 of 8.0 GB</small></div>
+            <div class="cap warn"><span>Disk</span><b>79%</b><meter-bar style="--v: 79%"></meter-bar><small>126 of 160 GB</small></div>
+            <p class="tip">Docker's build cache is using 5.7 GB. <a href="#overview">Prune it</a></p>
+          </article>
+
+          <article class="card">
+            <h3>Services</h3>
+            <ul class="services">
+              <li><span class="led"></span><b>nginx</b><small>1.24.0</small></li>
+              <li><span class="led"></span><b>Docker</b><small>7 containers, 28.5.1</small></li>
+              <li><span class="led"></span><b>Deploy agent</b><small>listening for pushes</small></li>
+              <li><span class="led"></span><b>Firewall</b><small>ufw</small></li>
+              <li><span class="led amber"></span><b>uptime-kuma</b><small class="amber">keeps restarting</small></li>
+            </ul>
+          </article>
+        </div>
+
+        <article class="card deploys">
+          <h3>Deploys</h3>
+          <ol>
+            <li class="live"><span class="tick"><svg class="i"><use href="#i-bolt" /></svg></span><div><b>shop</b> is building<p>Pushed to main, running for 42 seconds</p><span class="run"></span></div><a href="#overview">Watch log</a></li>
+            <li><span class="tick ok"><svg class="i"><use href="#i-check" /></svg></span><div><b>shop</b> Checkout: retry failed payment intents once<p>21 minutes ago, took 1m 34s</p></div><code>a41f9c0</code></li>
+            <li><span class="tick ok"><svg class="i"><use href="#i-check" /></svg></span><div><b>api</b> Add rate limiting to the search endpoint<p>2 hours ago, took 1m 1s</p></div><code>7be02d1</code></li>
+            <li><span class="tick bad"><svg class="i"><use href="#i-close" /></svg></span><div><b>api</b> Bump Laravel to 13.2<p>14 hours ago, failed after 47s</p></div><code>03dd71c</code></li>
+          </ol>
+        </article>
+      </section>
+
+      <!-- ============================== Sites -->
+      <section class="view" id="sites">
+        <div class="head">
+          <div>
+            <h1>Sites</h1>
+            <p>5 nginx sites, 4 enabled</p>
+          </div>
+          <button class="btn" type="button">Test config</button>
+          <button class="btn" type="button">Reload nginx</button>
+          <button class="btn primary" type="button"><svg class="i"><use href="#i-plus" /></svg>New site</button>
+        </div>
+
+        <div class="notice"><svg class="i"><use href="#i-clock" /></svg><span>The certificate for <b>api.acme-shop.com</b> expires in 11 days.</span><button class="btn" type="button">Renew now</button></div>
+
+        <article class="card table">
+          <table>
+            <thead><tr><th>Site</th><th>Serves</th><th>Certificate</th><th>Deploys</th><th></th></tr></thead>
+            <tbody>
+              <tr><td><b>acme-shop.com</b><small><span class="led"></span>and www.acme-shop.com</small></td><td><code>127.0.0.1:3000</code></td><td>63 days left</td><td>On push</td><td><a href="#sites">Edit</a><a href="#sites">Traffic</a><button type="button" aria-label="More actions">&#8943;</button></td></tr>
+              <tr><td><b>api.acme-shop.com</b><small><span class="led"></span>DNS points here</small></td><td><code>127.0.0.1:8001</code></td><td><span class="tag amber">11 days left</span></td><td>On push</td><td><a href="#sites">Edit</a><a href="#sites">Traffic</a><button type="button" aria-label="More actions">&#8943;</button></td></tr>
+              <tr><td><b>blog.acme-shop.com</b><small><span class="led"></span>DNS points here</small></td><td><code>/var/www/blog/public</code></td><td>70 days left</td><td><a href="#sites">Set up</a></td><td><a href="#sites">Edit</a><a href="#sites">Traffic</a><button type="button" aria-label="More actions">&#8943;</button></td></tr>
+              <tr><td><b>ws.acme-shop.com</b><small><span class="led amber"></span>DNS points elsewhere</small></td><td><code>127.0.0.1:3000</code><code>127.0.0.1:3101/ws</code></td><td>63 days left</td><td>On push</td><td><a href="#sites">Edit</a><a href="#sites">Traffic</a><button type="button" aria-label="More actions">&#8943;</button></td></tr>
+              <tr class="off"><td><b>old-landing</b><small><span class="led red"></span>No DNS record</small></td><td><code>/var/www/landing</code></td><td><span class="tag">HTTP only</span></td><td>Disabled</td><td><a href="#sites">Edit</a><a href="#sites">Enable</a><button type="button" aria-label="More actions">&#8943;</button></td></tr>
+            </tbody>
+          </table>
+        </article>
+      </section>
+    </main>
+
+    <aside class="ask" aria-label="Assistant">
+      <header><h2>Assistant</h2><button type="button" aria-label="Recent chats"><svg class="i"><use href="#i-clock" /></svg></button><button type="button" aria-label="New chat"><svg class="i"><use href="#i-plus" /></svg></button></header>
+      <div class="chat">
+        <p class="me">uptime-kuma keeps restarting, can you fix it?</p>
+        <p>It exits because its data folder isn't writable. The folder belongs to root, but the container runs as user 1000.</p>
+        <div class="confirm">
+          <b>Fix ownership and restart</b>
+          <pre>chown -R 1000:1000 /opt/uptime-kuma/data
+docker restart uptime-kuma</pre>
+          <div><button class="btn primary" type="button">Run 2 commands</button><button class="btn" type="button">Don't run</button></div>
+        </div>
+      </div>
+      <label class="compose"><textarea rows="2" placeholder="Ask about the server, or tell it what to do"></textarea><button type="button" aria-label="Send"><svg class="i"><use href="#i-send" /></svg></button></label>
+    </aside>
+  </body>
+</html>

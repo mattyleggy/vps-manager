@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VPS Manager: Blocks</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7" /></symbol>
+      <symbol id="i-dns" viewBox="0 0 24 24"><path d="M12 3v5M12 8H6a1 1 0 0 0-1 1v5M12 8h6a1 1 0 0 1 1 1v5M12 8v6M3 14h4v4H3zM10 14h4v4h-4zM17 14h4v4h-4z" /></symbol>
+      <symbol id="i-docker" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" /></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" /></symbol>
+      <symbol id="i-files" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20" /></symbol>
+      <symbol id="i-instance" viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l4-5 3 3 5-7" /></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" /></symbol>
+      <symbol id="i-overview" viewBox="0 0 24 24"><path d="M4 3h5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM15 3h5a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM15 12h5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM4 16h5a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5zM9 12l2 2 4-4" /></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 9l3 3-3 3M12 15h5" /></symbol>
+      <symbol id="i-updown" viewBox="0 0 24 24"><path d="M8 9l4-4 4 4M8 15l4 4 4-4" /></symbol>
+    </svg>
+    <nav class="dock" aria-label="Main">
+      <img src="../../build/icon.png" alt="VPS Manager" width="34" height="34" />
+      <a href="#overview" title="Overview" aria-label="Overview"><svg class="i"><use href="#i-overview" /></svg></a>
+      <a href="#sites" title="Sites" aria-label="Sites"><svg class="i"><use href="#i-globe" /></svg></a>
+      <span title="Deployments, 1 running" class="dot"><svg class="i"><use href="#i-activity" /></svg></span>
+      <span title="Docker"><svg class="i"><use href="#i-docker" /></svg></span>
+      <span title="DNS"><svg class="i"><use href="#i-dns" /></svg></span>
+      <span title="Files"><svg class="i"><use href="#i-files" /></svg></span>
+      <span title="Security"><svg class="i"><use href="#i-shield" /></svg></span>
+      <span title="Terminal" class="last"><svg class="i"><use href="#i-terminal" /></svg></span>
+      <span title="Settings"><svg class="i"><use href="#i-settings" /></svg></span>
+    </nav>
+
+    <div class="caption" aria-hidden="true"><i>&#xE921;</i><i>&#xE922;</i><i>&#xE8BB;</i></div>
+
+    <main>
+      <!-- ============================== Overview -->
+      <section class="view" id="overview">
+        <article class="tile who">
+          <h1>prod-01</h1>
+          <p>Up 12 days<br />Ubuntu 24.04</p>
+          <button type="button">Production<svg class="i"><use href="#i-updown" /></svg></button>
+        </article>
+
+        <article class="tile pulse">
+          <h2>Requests a minute</h2>
+          <p class="huge">23</p>
+          <p class="side"><b>1,260</b> in the last hour<br /><b>214</b> visitors<br /><i></i><b>6%</b> failed</p>
+          <svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="Requests per minute over the last hour"><rect x="1.5" y="66.8" width="12.0" height="53.2" /><rect x="16.5" y="43.7" width="12.0" height="76.3" /><rect x="31.5" y="38.8" width="12.0" height="81.2" /><rect x="46.5" y="35.1" width="12.0" height="84.9" /><rect x="61.5" y="12.1" width="12.0" height="107.9" /><rect x="76.5" y="28.8" width="12.0" height="91.2" /><rect class="err" x="91.5" y="17.1" width="12.0" height="102.9" /><rect x="106.5" y="32.7" width="12.0" height="87.3" /><rect x="121.5" y="33.2" width="12.0" height="86.8" /><rect x="136.5" y="37.3" width="12.0" height="82.7" /><rect x="151.5" y="42.2" width="12.0" height="77.8" /><rect x="166.5" y="35.7" width="12.0" height="84.3" /><rect x="181.5" y="33.8" width="12.0" height="86.2" /><rect x="196.5" y="24.0" width="12.0" height="96.0" /><rect x="211.5" y="25.5" width="12.0" height="94.5" /><rect x="226.5" y="53.6" width="12.0" height="66.4" /><rect x="241.5" y="51.0" width="12.0" height="69.0" /><rect class="err" x="256.5" y="72.3" width="12.0" height="47.7" /><rect x="271.5" y="90.9" width="12.0" height="29.1" /><rect x="286.5" y="92.3" width="12.0" height="27.7" /><rect x="301.5" y="88.1" width="12.0" height="31.9" /><rect x="316.5" y="103.1" width="12.0" height="16.9" /><rect x="331.5" y="102.0" width="12.0" height="18.0" /><rect x="346.5" y="83.7" width="12.0" height="36.3" /><rect x="361.5" y="72.2" width="12.0" height="47.8" /><rect x="376.5" y="70.4" width="12.0" height="49.6" /><rect x="391.5" y="67.9" width="12.0" height="52.1" /><rect x="406.5" y="79.3" width="12.0" height="40.7" /><rect x="421.5" y="81.0" width="12.0" height="39.0" /><rect x="436.5" y="80.9" width="12.0" height="39.1" /><rect x="451.5" y="77.6" width="12.0" height="42.4" /><rect class="err" x="466.5" y="64.5" width="12.0" height="55.5" /><rect x="481.5" y="56.6" width="12.0" height="63.4" /><rect x="496.5" y="33.6" width="12.0" height="86.4" /><rect x="511.5" y="32.6" width="12.0" height="87.4" /><rect x="526.5" y="8.8" width="12.0" height="111.2" /><rect x="541.5" y="19.3" width="12.0" height="100.7" /><rect x="556.5" y="17.9" width="12.0" height="102.1" /><rect x="571.5" y="19.2" width="12.0" height="100.8" /><rect x="586.5" y="28.1" width="12.0" height="91.9" /></svg>
+        </article>
+
+        <article class="tile fill load" style="--v: 28%"><h2>Load</h2><p class="big">1.12</p><p>4 vCPU</p></article>
+        <article class="tile fill mem" style="--v: 61%"><h2>Memory</h2><p class="big">61%</p><p>4.9 of 8 GB</p></article>
+        <article class="tile fill disk" style="--v: 79%"><h2>Disk</h2><p class="big">79%</p><p>34 GB free</p></article>
+
+        <article class="tile alert">
+          <p class="lead">api.acme-shop.com's certificate ends in 11 days</p>
+          <button type="button">Renew<svg class="i"><use href="#i-arrow" /></svg></button>
+        </article>
+
+        <article class="tile ship">
+          <h2>Building now</h2>
+          <p class="lead">shop</p>
+          <div class="stripe"></div>
+          <p>42 seconds in, pushed to main</p>
+        </article>
+
+        <article class="tile parts">
+          <ul>
+            <li><svg class="i"><use href="#i-check" /></svg>nginx</li>
+            <li><svg class="i"><use href="#i-check" /></svg>Docker</li>
+            <li><svg class="i"><use href="#i-check" /></svg>Deploy agent</li>
+            <li><svg class="i"><use href="#i-check" /></svg>Firewall</li>
+          </ul>
+        </article>
+
+        <label class="tile ask"><span>Ask or tell it anything</span><input type="text" placeholder="Why does uptime-kuma keep restarting?" /><button type="button" aria-label="Send"><svg class="i"><use href="#i-arrow" /></svg></button></label>
+      </section>
+
+      <!-- ============================== Sites -->
+      <section class="view" id="sites">
+        <header class="title"><h1>Sites</h1><button type="button">Launch from GitHub</button><button type="button" class="bright"><svg class="i"><use href="#i-plus" /></svg>New site</button></header>
+        <article class="strip cobalt"><h2>acme-shop.com</h2><p>Port 3000<br />HTTPS for 63 days</p><p>Deploys on push<br />12 requests a minute</p><button type="button" aria-label="Edit"><svg class="i"><use href="#i-edit" /></svg></button><button type="button" aria-label="Traffic"><svg class="i"><use href="#i-instance" /></svg></button><button type="button" aria-label="More actions"><svg class="i"><use href="#i-more" /></svg></button></article>
+        <article class="strip marigold"><h2>api.acme-shop.com</h2><p>Port 8001<br /><b>HTTPS ends in 11 days</b></p><p>Deploys on push<br />9 requests a minute</p><button type="button" class="word">Renew</button><button type="button" aria-label="Edit"><svg class="i"><use href="#i-edit" /></svg></button><button type="button" aria-label="More actions"><svg class="i"><use href="#i-more" /></svg></button></article>
+        <article class="strip mint"><h2>blog.acme-shop.com</h2><p>Files on this server<br />HTTPS for 70 days</p><p>Not deployed automatically<br />1 request a minute</p><button type="button" aria-label="Edit"><svg class="i"><use href="#i-edit" /></svg></button><button type="button" aria-label="Traffic"><svg class="i"><use href="#i-instance" /></svg></button><button type="button" aria-label="More actions"><svg class="i"><use href="#i-more" /></svg></button></article>
+        <article class="strip bone"><h2>ws.acme-shop.com</h2><p>Ports 3000 and 3101<br />HTTPS for 63 days</p><p>DNS points elsewhere<br />1 request a minute</p><button type="button" aria-label="Edit"><svg class="i"><use href="#i-edit" /></svg></button><button type="button" aria-label="Traffic"><svg class="i"><use href="#i-instance" /></svg></button><button type="button" aria-label="More actions"><svg class="i"><use href="#i-more" /></svg></button></article>
+        <article class="strip off"><h2>old-landing</h2><p>Files on this server<br />HTTP only</p><p>Switched off<br />No DNS record</p><button type="button" class="word">Enable</button><button type="button" aria-label="Edit"><svg class="i"><use href="#i-edit" /></svg></button><button type="button" aria-label="More actions"><svg class="i"><use href="#i-more" /></svg></button></article>
+      </section>
+    </main>
+  </body>
+</html>
